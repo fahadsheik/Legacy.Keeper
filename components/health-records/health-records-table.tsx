@@ -4,7 +4,7 @@ import { useState } from "react"
 import { format } from "date-fns"
 import { DownloadIcon, Eye, Pencil, Trash2 } from "lucide-react"
 import { useRouter } from "next/navigation"
-import type { HealthRecord } from "@/lib/supabase/database.types"
+import type { HealthRecord } from "@/lib/pocketbase/types"
 import { ViewMemberModal } from "./view-member-modal"
 import { EditMemberModal } from "./edit-member-modal"
 import { DeleteMemberModal } from "./delete-member-modal"
@@ -57,7 +57,7 @@ export function HealthRecordsTable({ healthRecords }: HealthRecordsTableProps) {
 
   const handleExportCSV = () => {
     const csvData = healthRecords.map((record) => ({
-      Date: formatDate(record.created_at),
+      Date: formatDate((record as any).created_at || (record as any).created),
       "Member Name": record.member_name,
       Gender: record.gender || "N/A",
       "Date of Birth": formatDate(record.dob),
@@ -144,7 +144,7 @@ export function HealthRecordsTable({ healthRecords }: HealthRecordsTableProps) {
                     }
                   }}
                 >
-                  <td className="whitespace-nowrap px-6 py-4 text-sm text-gray-500">{formatDate(record.created_at)}</td>
+                  <td className="whitespace-nowrap px-6 py-4 text-sm text-gray-500">{formatDate((record as any).created_at || (record as any).created)}</td>
                   <td className="whitespace-nowrap px-6 py-4 text-sm font-medium text-gray-900">
                     {record.member_name}
                   </td>

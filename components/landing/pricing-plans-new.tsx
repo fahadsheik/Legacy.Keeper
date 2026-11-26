@@ -6,6 +6,7 @@ import { Check, X } from "lucide-react";
 import { useRouter } from "next/navigation";
 import type { PricingPlan } from "@/types/pricing";
 import { useUserProfile } from "@/hooks/useUserProfile";
+import { ResponsiveGrid } from "@/components/layout/responsive-grid";
 
 declare global {
   interface Window {
@@ -192,10 +193,9 @@ export function PricingPlansNew() {
         </div>
 
         {/* Pricing Cards */}
-        <div
-          className={`grid grid-cols-1 ${
-            pricingPlans.length <= 2 ? "md:grid-cols-2" : "md:grid-cols-3"
-          } gap-8`}
+        <ResponsiveGrid 
+          cols={{ mobile: 1, tablet: 2, desktop: 3 }} 
+          gap="lg"
         >
           {pricingPlans.map((plan) => (
             <div
@@ -212,19 +212,19 @@ export function PricingPlansNew() {
                 </div>
               )}
 
-              <div className="p-6">
-                <h2 className="text-xl font-bold mb-2">{plan.name}</h2>
+              <div className="p-4 sm:p-6">
+                <h2 className="text-lg sm:text-xl font-bold mb-2">{plan.name}</h2>
 
-                <div className="flex items-center mb-4">
-                  <span className="text-4xl font-bold">
+                <div className="flex items-center mb-4 flex-wrap">
+                  <span className="text-3xl sm:text-4xl font-bold">
                     {formatPrice(plan.price, plan.currency)}
                   </span>
                   {plan.original_price > plan.price && (
-                    <span className="ml-2 text-gray-500 line-through">
+                    <span className="ml-2 text-gray-500 line-through text-sm sm:text-base">
                       {formatPrice(plan.original_price, plan.currency)}
                     </span>
                   )}
-                  <span className="ml-2 bg-blue-100 text-blue-800 text-xs font-medium px-3 py-1 rounded-full">
+                  <span className="ml-2 bg-blue-100 text-blue-800 text-xs font-medium px-3 py-1 rounded-full mt-2 sm:mt-0">
                     {getDurationText(plan.duration_days, plan.billing_cycle)}
                   </span>
                 </div>
@@ -246,7 +246,7 @@ export function PricingPlansNew() {
                           key={index}
                           className="flex items-center text-sm text-gray-700"
                         >
-                          <Check className="h-4 w-4 text-green-500 mr-2" />
+                          <Check className="h-4 w-4 text-green-500 mr-2 flex-shrink-0" />
                           {feature}
                         </li>
                       ))}
@@ -255,7 +255,7 @@ export function PricingPlansNew() {
                 )}
 
                 <Button
-                  className={`w-full ${getButtonColorClass(plan.button_color)}`}
+                  className={`w-full min-h-[44px] ${getButtonColorClass(plan.button_color)}`}
                   onClick={() => handleSubscribe(plan)}
                   disabled={userSubscribedPlan === plan.name}
                 >
@@ -266,7 +266,7 @@ export function PricingPlansNew() {
               </div>
             </div>
           ))}
-        </div>
+        </ResponsiveGrid>
 
         {/* Feature Comparison Table */}
         {allFeatures.length > 0 && (
@@ -309,11 +309,11 @@ export function PricingPlansNew() {
         )}
 
         {/* Limited Time Offer */}
-        <div className="bg-white rounded-lg shadow-md p-6 mb-12">
-          <div className="flex flex-col md:flex-row items-center justify-between">
-            <div className="mb-6 md:mb-0 md:mr-6">
+        <div className="bg-white rounded-lg shadow-md p-4 sm:p-6 mb-12">
+          <div className="flex flex-col md:flex-row items-center justify-between gap-6">
+            <div className="flex-1">
               <div className="flex items-center mb-4">
-                <div className="w-12 h-12 mr-4">
+                <div className="w-10 h-10 sm:w-12 sm:h-12 mr-4 flex-shrink-0">
                   <svg
                     xmlns="http://www.w3.org/2000/svg"
                     viewBox="0 0 24 24"
@@ -328,9 +328,9 @@ export function PricingPlansNew() {
                     <polyline points="12 6 12 12 16 14" />
                   </svg>
                 </div>
-                <h3 className="text-xl font-bold">Limited Time Offer</h3>
+                <h3 className="text-lg sm:text-xl font-bold">Limited Time Offer</h3>
               </div>
-              <p className="text-gray-700">
+              <p className="text-sm sm:text-base text-gray-700">
                 <span className="font-semibold">
                   Take charge of your family's future today!
                 </span>{" "}
@@ -343,24 +343,24 @@ export function PricingPlansNew() {
               </p>
             </div>
 
-            <div className="flex space-x-2">
-              <div className="bg-gray-200 rounded p-3 w-12 h-16 flex items-center justify-center text-2xl font-bold">
+            <div className="flex space-x-2 justify-center">
+              <div className="bg-gray-200 rounded p-2 sm:p-3 w-10 h-12 sm:w-12 sm:h-16 flex items-center justify-center text-xl sm:text-2xl font-bold">
                 {days}
               </div>
-              <div className="bg-gray-200 rounded p-3 w-12 h-16 flex items-center justify-center text-2xl font-bold">
+              <div className="bg-gray-200 rounded p-2 sm:p-3 w-10 h-12 sm:w-12 sm:h-16 flex items-center justify-center text-xl sm:text-2xl font-bold">
                 {hours.toString().padStart(2, "0")}
               </div>
-              <div className="bg-gray-200 rounded p-3 w-12 h-16 flex items-center justify-center text-2xl font-bold">
+              <div className="bg-gray-200 rounded p-2 sm:p-3 w-10 h-12 sm:w-12 sm:h-16 flex items-center justify-center text-xl sm:text-2xl font-bold">
                 {minutes.toString().padStart(2, "0")}
               </div>
-              <div className="bg-gray-200 rounded p-3 w-12 h-16 flex items-center justify-center text-2xl font-bold">
+              <div className="bg-gray-200 rounded p-2 sm:p-3 w-10 h-12 sm:w-12 sm:h-16 flex items-center justify-center text-xl sm:text-2xl font-bold">
                 {seconds.toString().padStart(2, "0")}
               </div>
             </div>
           </div>
 
           <div className="mt-6 text-center">
-            <Button className="bg-blue-900 hover:bg-blue-800 px-8 py-3">
+            <Button className="w-full sm:w-auto bg-blue-900 hover:bg-blue-800 px-8 py-3 min-h-[44px]">
               Register Now
             </Button>
           </div>

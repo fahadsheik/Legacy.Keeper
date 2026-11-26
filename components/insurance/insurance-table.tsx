@@ -7,11 +7,12 @@ import { formatCurrency } from "@/lib/utils"
 import { DeleteInsuranceModal } from "./delete-insurance-modal"
 import { EditInsuranceModal } from "./edit-insurance-modal"
 import { InsuranceDetailsModal } from "./insurance-details-modal"
-import { DownloadIcon, FileText, Pencil, Trash2 } from "lucide-react"
+import { DownloadIcon, Eye, Pencil, Trash2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { exportToCSV } from "@/utils/csv-export"
 import { useEffect, useState } from "react"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { ResponsiveTable, ColumnDef } from "@/components/ui/responsive-table"
 
 export function InsuranceTable({
   currentPage = 1,
@@ -28,6 +29,8 @@ export function InsuranceTable({
   const [insurances, setInsurances] = useState<any[]>([])
   const [count, setCount] = useState(0)
   const [loading, setLoading] = useState(true)
+  const [selectedInsurance, setSelectedInsurance] = useState<any | null>(null)
+  const [isDetailsOpen, setIsDetailsOpen] = useState(false)
 
   useEffect(() => {
     setLoading(true)
@@ -54,106 +57,83 @@ export function InsuranceTable({
     exportToCSV(csvData, "insurance_data")
   }
 
+  // Define columns for ResponsiveTable
+  const columns: ColumnDef<any>[] = [
+    {
+      id: "date",
+      header: "Date",
+      essential: true,
+      cell: (insurance) => new Date(insurance.date).toLocaleDateString("en-IN"),
+    },
+    {
+      id: "name",
+      header: "Insurance Description",
+      essential: true,
+      cell: (insurance) => <span className="font-medium">{insurance.name}</span>,
+    },
+    {
+      id: "insurance_type",
+      header: "Insurance Type",
+      cell: (insurance) => insurance.insurance_type,
+    },
+    {
+      id: "amount",
+      header: "Amount",
+      essential: true,
+      cell: (insurance) => `₹${Number(insurance.amount).toLocaleString("en-IN")}`,
+    },
+    {
+      id: "actions",
+      header: "Action",
+      essential: true,
+      cell: (insurance) => (
+        <div className="flex items-center gap-2">
+          <Button
+            variant="ghost"
+            size="icon"
+            className="h-11 w-11 min-h-[44px] min-w-[44px]"
+            onClick={() => { setSelectedInsurance(insurance); setIsDetailsOpen(true) }}
+          >
+            <Eye className="h-4 w-4" />
+            <span className="sr-only">View</span>
+          </Button>
+          <EditInsuranceModal id={insurance.id} />
+          <DeleteInsuranceModal id={insurance.id} />
+        </div>
+      ),
+    },
+  ];
+
   return (
     <div className="space-y-4">
-      <div className="flex justify-between">
+      <div className="flex flex-col gap-2 sm:flex-row sm:justify-between">
         <InsuranceFilter />
-        <Button variant="outline" className="flex items-center gap-2" onClick={handleExportCSV}>
+        <Button variant="outline" className="flex items-center gap-2 min-h-[44px]" onClick={handleExportCSV}>
           <DownloadIcon className="h-4 w-4" />
           Download
         </Button>
       </div>
 
-      <div className="rounded-md border">
-        <div className="overflow-x-auto">
-          <table className="w-full">
-            <thead>
-              <tr className="border-b bg-gray-50">
-                <th className="px-4 py-3 text-left text-sm font-medium text-gray-500">Date</th>
-                <th className="px-4 py-3 text-left text-sm font-medium text-gray-500">Insurance Description</th>
-                <th className="px-4 py-3 text-left text-sm font-medium text-gray-500">Insurance Type</th>
-                <th className="px-4 py-3 text-left text-sm font-medium text-gray-500">Amount</th>
-                <th className="px-4 py-3 text-left text-sm font-medium text-gray-500">Action</th>
-              </tr>
-            </thead>
-            <tbody>
-              {loading ? (
-                <tr>
-                  <td colSpan={5} className="px-4 py-8 text-center text-sm text-gray-500">
-                    Loading...
-                  </td>
-                </tr>
-              ) : insurances.length > 0 ? (
-                insurances.map((insurance) => (
-                  <tr key={insurance.id} className="border-b">
-                    <td className="px-4 py-3 text-sm">{new Date(insurance.date).toLocaleDateString()}</td>
-                    <td className="px-4 py-3 text-sm">
-                      <InsuranceDetailsModal insurance={insurance}>
-                        <div className="space-y-4">
-                          <div>
-                            <h3 className="text-lg font-semibold">{insurance.name}</h3>
-                            <p className="text-sm text-muted-foreground">{insurance.description}</p>
-                          </div>
-                          <div className="grid grid-cols-2 gap-4">
-                            <div>
-                              <p className="text-sm font-medium">Type</p>
-                              <p className="text-sm">{insurance.insurance_type}</p>
-                            </div>
-                            <div>
-                              <p className="text-sm font-medium">Amount</p>
-                              <p className="text-sm">₹{insurance.amount.toLocaleString()}</p>
-                            </div>
-                          </div>
-                        </div>
-                      </InsuranceDetailsModal>
-                    </td>
-                    <td className="px-4 py-3 text-sm">{insurance.insurance_type}</td>
-                    <td className="px-4 py-3 text-sm">{formatCurrency(insurance.amount)}</td>
-                    <td className="px-4 py-3 text-sm">
-                      <div className="flex space-x-2">
-                        <InsuranceDetailsModal insurance={insurance}>
-                          <div className="space-y-4">
-                            <div>
-                              <h3 className="text-lg font-semibold">{insurance.name}</h3>
-                              <p className="text-sm text-muted-foreground">{insurance.description}</p>
-                            </div>
-                            <div className="grid grid-cols-2 gap-4">
-                              <div>
-                                <p className="text-sm font-medium">Type</p>
-                                <p className="text-sm">{insurance.insurance_type}</p>
-                              </div>
-                              <div>
-                                <p className="text-sm font-medium">Amount</p>
-                                <p className="text-sm">₹{insurance.amount.toLocaleString()}</p>
-                              </div>
-                            </div>
-                          </div>
-                        </InsuranceDetailsModal>
-                        <EditInsuranceModal id={insurance.id} />
-                        <DeleteInsuranceModal id={insurance.id} />
-                      </div>
-                    </td>
-                  </tr>
-                ))
-              ) : (
-                <tr>
-                  <td colSpan={5} className="px-4 py-8 text-center text-sm text-gray-500">
-                    No insurance records found
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
+      {loading ? (
+        <div className="rounded-md border p-8 text-center text-sm text-gray-500">
+          Loading...
         </div>
-      </div>
+      ) : (
+        <ResponsiveTable
+          data={insurances}
+          columns={columns}
+          keyExtractor={(insurance) => insurance.id}
+          enableExpand={true}
+        />
+      )}
 
       <div className="flex flex-col items-center justify-between gap-4 border-t px-4 py-4 sm:flex-row">
-        <div className="flex items-center gap-2">
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-2">
           <p className="text-sm text-gray-500">
             Showing {startIndex + 1} to {endIndex} of {count} entries
           </p>
           <Select value={itemsPerPage} onValueChange={setItemsPerPage}>
-            <SelectTrigger className="h-8 w-[70px]">
+            <SelectTrigger className="h-11 min-h-[44px] w-[70px]">
               <SelectValue placeholder="10" />
             </SelectTrigger>
             <SelectContent>
@@ -165,10 +145,11 @@ export function InsuranceTable({
           </Select>
         </div>
 
-        <div className="flex items-center space-x-2">
+        <div className="flex flex-wrap items-center justify-center gap-2">
           <Button
             variant="outline"
             size="sm"
+            className="min-h-[44px]"
             onClick={() => window.location.href = `/dashboard/insurance?type=${insuranceType}${searchQuery ? `&search=${searchQuery}` : ""}&page=${Math.max(currentPage - 1, 1)}`}
             disabled={currentPage === 1}
           >
@@ -181,6 +162,7 @@ export function InsuranceTable({
                 key={i}
                 variant={currentPage === pageNumber ? "default" : "outline"}
                 size="sm"
+                className="min-h-[44px] min-w-[44px]"
                 onClick={() => window.location.href = `/dashboard/insurance?type=${insuranceType}${searchQuery ? `&search=${searchQuery}` : ""}&page=${pageNumber}`}
               >
                 {pageNumber}
@@ -191,6 +173,7 @@ export function InsuranceTable({
           <Button
             variant="outline"
             size="sm"
+            className="min-h-[44px]"
             onClick={() => window.location.href = `/dashboard/insurance?type=${insuranceType}${searchQuery ? `&search=${searchQuery}` : ""}&page=${Math.min(currentPage + 1, totalPages)}`}
             disabled={currentPage === totalPages || totalPages === 0}
           >
@@ -198,6 +181,14 @@ export function InsuranceTable({
           </Button>
         </div>
       </div>
+
+      {selectedInsurance && (
+        <InsuranceDetailsModal
+          insurance={selectedInsurance}
+          open={isDetailsOpen}
+          onClose={() => { setIsDetailsOpen(false); setSelectedInsurance(null) }}
+        />
+      )}
     </div>
   )
 }

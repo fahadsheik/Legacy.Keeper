@@ -1,49 +1,41 @@
-import { getBusinessPlans } from "@/app/actions/business-plans"
-import { BusinessPlansHeader } from "@/components/business-plans/business-plans-header"
-import { BusinessPlansTable } from "@/components/business-plans/business-plans-table"
-import { setupStorage } from "@/app/actions/storage"
-import { createServerClient } from "@/lib/supabase/server"
-import { cookies } from "next/headers"
-import { getCurrentRoleFromSession } from "@/app/actions/user-roles"
-import { redirect } from "next/navigation"
-
 // Mark this route as dynamic
 export const dynamic = 'force-dynamic'
 
+import { Suspense } from "react"
+import { getBusinessPlans } from "@/app/actions/business-plans"
+import { BusinessPlansHeader } from "@/components/business-plans/business-plans-header"
+import { BusinessPlansTable } from "@/components/business-plans/business-plans-table"
+import { getUserFromCookie } from "@/lib/pocketbase/auth"
+import { getCurrentRoleFromSession } from "@/app/actions/user-roles"
+import { redirect } from "next/navigation"
+import { TableLoadingSkeleton } from "@/components/ui/loading-states"
+
+async function BusinessPlansData({ userId, currentRole }: { userId: string; currentRole: any }) {
+  const { data: businessPlans, error } = await getBusinessPlans(userId, currentRole || { name: "user" })
+  return <BusinessPlansTable businessPlans={businessPlans || []} error={error} />
+}
+
 export default async function BusinessPlansPage() {
-  // Ensure storage bucket exists
-  await setupStorage()
+  const [user, currentRole] = await Promise.all([
+    getUserFromCookie(),
+    getCurrentRoleFromSession().catch(() => null),
+  ])
 
-  const supabase = createServerClient()
-  const cookieStore = await cookies()
-  const {
-    data: { session },
-  } = await supabase.auth.getSession()
-  if (!session) {
-    redirect("/")
-  }
-  let currentRole = null
-  try {
-    currentRole = await getCurrentRoleFromSession()
-  } catch (error) {
-    console.error("Error getting current role:", error)
-  }
+  if (!user) redirect("/")
 
-  // --- GUARD: Only allow access if user is not nominee, or nominee with 'Financial Planning' access ---
   if (
     currentRole?.name === "nominee" &&
     (!currentRole.accessCategories || !currentRole.accessCategories.includes("Financial Planning"))
   ) {
     redirect("/dashboard")
   }
-  // -----------------------------------------------------------------------------
-
-  const { data: businessPlans, error } = await getBusinessPlans(session.user.id, currentRole || { name: "user" })
 
   return (
-    <div className="flex flex-col gap-6 p-6">
+    <div className="flex flex-col gap-6 p-4 sm:p-6">
       <BusinessPlansHeader />
-      <BusinessPlansTable businessPlans={businessPlans || []} error={error} />
+      <Suspense fallback={<TableLoadingSkeleton rows={5} columns={4} />}>
+        <BusinessPlansData userId={user.id} currentRole={currentRole} />
+      </Suspense>
     </div>
   )
 }

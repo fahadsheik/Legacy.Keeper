@@ -21,7 +21,8 @@ import { Calendar as CalendarComponent } from "@/components/ui/calendar"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { format } from "date-fns"
 import { cn } from "@/lib/utils"
-import type { DigitalAccount } from "@/lib/supabase/database.types"
+import type { DigitalAccount } from "@/lib/pocketbase/types"
+import { isFutureDate } from "@/lib/utils/age-validation"
 
 interface EditAccountModalProps {
   isOpen: boolean
@@ -169,6 +170,7 @@ export function EditAccountModal({ isOpen, onClose, onSuccess, account, userId }
                   mode="single"
                   selected={date}
                   onSelect={(date) => date && setDate(date)}
+                  disabled={isFutureDate}
                   initialFocus
                 />
               </PopoverContent>

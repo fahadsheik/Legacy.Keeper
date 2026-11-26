@@ -1,27 +1,24 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createAdminClient } from "@/lib/supabase/admin";
+import { getPocketBase } from "@/lib/pocketbase/client";
 
 // GET - Fetch single blog by ID
 export async function GET(
   request: NextRequest,
-  { params }: { params: { id: string } },
+  { params }: { params: Promise<{ id: string }> },
 ) {
   try {
-    const supabase = createAdminClient();
+    const { id } = await params;
+    const pb = getPocketBase();
 
-    const { data: blog, error } = await supabase
-      .from("blogs")
-      .select("*")
-      .eq("id", params.id)
-      .single();
-
-    if (error) {
+    let blog: any;
+    try {
+      blog = await pb.collection("blogs").getOne(id);
+    } catch (error: any) {
+      if (error?.status === 404) {
+        return NextResponse.json({ error: "Blog not found" }, { status: 404 });
+      }
       console.error("Error fetching blog:", error);
       return NextResponse.json({ error: error.message }, { status: 500 });
-    }
-
-    if (!blog) {
-      return NextResponse.json({ error: "Blog not found" }, { status: 404 });
     }
 
     return NextResponse.json({ blog });

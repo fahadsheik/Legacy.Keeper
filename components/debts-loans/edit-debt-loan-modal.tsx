@@ -3,21 +3,19 @@
 import type React from "react"
 
 import { useState, useEffect } from "react"
-import { createClient } from "@/lib/supabase/client"
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { Calendar } from "@/components/ui/calendar"
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
-import { format } from "date-fns"
-import { CalendarIcon, Upload, X } from "lucide-react"
-import { cn } from "@/lib/utils"
+import { Lock, Upload, X } from "lucide-react"
 import { toast } from "@/components/ui/use-toast"
-import { useRouter } from "next/navigation"
-import type { DebtLoan } from "@/lib/supabase/database.types"
+import type { DebtLoan } from "@/lib/pocketbase/types"
+import { updateDebtLoan } from "@/app/actions/debts-loans"
+import { getUserContacts } from "@/app/actions/contacts"
+import type { Contact } from "@/app/actions/contacts"
+import { ContactAutocomplete } from "@/components/ui/contact-autocomplete"
 
 interface EditDebtLoanModalProps {
   isOpen: boolean
@@ -27,16 +25,18 @@ interface EditDebtLoanModalProps {
 }
 
 export function EditDebtLoanModal({ isOpen, onClose, debtLoan, onSuccess }: EditDebtLoanModalProps) {
-  const router = useRouter()
   const [loading, setLoading] = useState(false)
   const [transactionType, setTransactionType] = useState<"Given" | "Received">(debtLoan.transaction_type)
-  const [startDate, setStartDate] = useState<Date>(new Date(debtLoan.start_date))
-  const [dueDate, setDueDate] = useState<Date | undefined>(debtLoan.due_date ? new Date(debtLoan.due_date) : undefined)
+  const [startDate, setStartDate] = useState<string>(new Date(debtLoan.start_date).toISOString().split('T')[0])
+  const [dueDate, setDueDate] = useState<string>(debtLoan.due_date ? new Date(debtLoan.due_date).toISOString().split('T')[0] : '')
   const [fileName, setFileName] = useState("")
   const [selectedFile, setSelectedFile] = useState<File | null>(null)
   const [formData, setFormData] = useState({
     person: debtLoan.person,
+    person_email: debtLoan.person_email || "",
     amount: debtLoan.amount.toString(),
+    interest_rate: debtLoan.interest_rate?.toString() || "",
+    interest_cycle: debtLoan.interest_cycle || "",
     interest: debtLoan.interest?.toString() || "",
     amount_due: debtLoan.amount_due?.toString() || "",
     payment_mode: debtLoan.payment_mode || "Online",
@@ -46,12 +46,18 @@ export function EditDebtLoanModal({ isOpen, onClose, debtLoan, onSuccess }: Edit
     attachment_url: debtLoan.attachment_url || "",
   })
   const [removeAttachment, setRemoveAttachment] = useState(false)
+  const [contacts, setContacts] = useState<Contact[]>([])
+
+  const isLocked = debtLoan.is_locked === true
 
   useEffect(() => {
     // Update form data when debtLoan changes
     setFormData({
       person: debtLoan.person,
+      person_email: debtLoan.person_email || "",
       amount: debtLoan.amount.toString(),
+      interest_rate: debtLoan.interest_rate?.toString() || "",
+      interest_cycle: debtLoan.interest_cycle || "",
       interest: debtLoan.interest?.toString() || "",
       amount_due: debtLoan.amount_due?.toString() || "",
       payment_mode: debtLoan.payment_mode || "Online",
@@ -61,9 +67,18 @@ export function EditDebtLoanModal({ isOpen, onClose, debtLoan, onSuccess }: Edit
       attachment_url: debtLoan.attachment_url || "",
     })
     setTransactionType(debtLoan.transaction_type)
-    setStartDate(new Date(debtLoan.start_date))
-    setDueDate(debtLoan.due_date ? new Date(debtLoan.due_date) : undefined)
+    setStartDate(new Date(debtLoan.start_date).toISOString().split('T')[0])
+    setDueDate(debtLoan.due_date ? new Date(debtLoan.due_date).toISOString().split('T')[0] : '')
   }, [debtLoan])
+
+  // Load contacts when modal opens
+  useEffect(() => {
+    if (isOpen) {
+      getUserContacts().then((res) => {
+        if (res.success) setContacts(res.contacts)
+      })
+    }
+  }, [isOpen])
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
     const { name, value } = e.target
@@ -90,71 +105,42 @@ export function EditDebtLoanModal({ isOpen, onClose, debtLoan, onSuccess }: Edit
     setLoading(true)
 
     try {
-      const supabase = createClient()
+      const fd = new FormData()
+      fd.set("person", formData.person)
+      fd.set("person_email", formData.person_email)
+      fd.set("amount", formData.amount)
+      fd.set("interest_rate", formData.interest_rate)
+      fd.set("interest_cycle", formData.interest_cycle)
+      fd.set("interest", formData.interest)
+      fd.set("amount_due", formData.amount_due)
+      fd.set("start_date", startDate)
+      if (dueDate) fd.set("due_date", dueDate)
+      fd.set("payment_mode", formData.payment_mode)
+      fd.set("security", formData.security)
+      fd.set("purpose", formData.purpose)
+      fd.set("status", formData.status)
+      fd.set("transaction_type", transactionType)
+      if (selectedFile) fd.set("attachment", selectedFile)
+      if (removeAttachment) fd.set("removeAttachment", "true")
 
-      // Get the current user
-      const {
-        data: { user },
-      } = await supabase.auth.getUser()
-
-      if (!user) {
-        throw new Error("User not authenticated")
-      }
-
-      let attachmentUrl = formData.attachment_url
-
-      // Upload file if selected
-      if (selectedFile) {
-        // Generate a unique file path
-        const fileExt = selectedFile.name.split(".").pop()
-        const fileName = `${Date.now()}.${fileExt}`
-        const filePath = `${user.id}/${fileName}`
-
-        // Upload the file
-        const { error: uploadError } = await supabase.storage
-          .from("debts-loans-documents")
-          .upload(filePath, selectedFile)
-
-        if (uploadError) {
-          throw new Error(`Error uploading file: ${uploadError.message}`)
+      const result = await updateDebtLoan(debtLoan.id, fd)
+      if (!result.success) {
+        const errorMsg = result.error ?? "Failed to update entry"
+        // Show a specific toast for the locked-entry error
+        if (errorMsg.toLowerCase().includes("locked")) {
+          toast({
+            title: "Entry Locked",
+            description: "This entry has been approved and its financial fields cannot be modified.",
+            variant: "destructive",
+          })
+        } else {
+          throw new Error(errorMsg)
         }
-
-        // Get the public URL
-        const { data: urlData } = supabase.storage.from("debts-loans-documents").getPublicUrl(filePath)
-        attachmentUrl = urlData.publicUrl
+        return
       }
 
-      // Update the debt/loan record
-      const { error } = await supabase
-        .from("debts_loans")
-        .update({
-          person: formData.person,
-          amount: Number.parseFloat(formData.amount),
-          interest: formData.interest ? Number.parseFloat(formData.interest) : null,
-          amount_due: formData.amount_due ? Number.parseFloat(formData.amount_due) : null,
-          start_date: startDate.toISOString(),
-          due_date: dueDate ? dueDate.toISOString() : null,
-          payment_mode: formData.payment_mode,
-          security: formData.security || null,
-          purpose: formData.purpose || null,
-          attachment_url: attachmentUrl,
-          status: formData.status,
-          transaction_type: transactionType,
-          updated_at: new Date().toISOString(),
-        })
-        .eq("id", debtLoan.id)
-
-      if (error) throw new Error(`Error updating debt/loan: ${error.message}`)
-
-      toast({
-        title: "Success",
-        description: "Debt/loan entry updated successfully.",
-      })
-
-      // Instead of router.refresh(), call onSuccess if provided
-      if (typeof onSuccess === "function") {
-        await onSuccess()
-      }
+      toast({ title: "Success", description: "Debt/loan entry updated successfully." })
+      if (typeof onSuccess === "function") onSuccess()
       onClose()
     } catch (error: any) {
       console.error("Error updating debt/loan:", error)
@@ -182,6 +168,14 @@ export function EditDebtLoanModal({ isOpen, onClose, debtLoan, onSuccess }: Edit
         </DialogHeader>
 
         <form onSubmit={handleSubmit} className="grid gap-6 p-6">
+          {/* Locked notice */}
+          {isLocked && (
+            <div className="flex items-center gap-2 rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+              <Lock className="h-4 w-4 shrink-0" />
+              <span>Financial fields are locked after approval and cannot be modified.</span>
+            </div>
+          )}
+
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="space-y-2">
               <Label htmlFor="transaction-type">Money Given/Received</Label>
@@ -211,6 +205,21 @@ export function EditDebtLoanModal({ isOpen, onClose, debtLoan, onSuccess }: Edit
             </div>
           </div>
 
+          {/* Person Email — always editable */}
+          <div className="space-y-2">
+            <Label htmlFor="person_email">Person Email</Label>
+            <ContactAutocomplete
+              id="person_email"
+              name="person_email"
+              contacts={contacts}
+              value={formData.person_email}
+              onChange={(v) => setFormData((prev) => ({ ...prev, person_email: v }))}
+              onSelectContact={(c) => { if (c.name) setFormData((prev) => ({ ...prev, person: c.name })) }}
+              placeholder="Enter counterparty email"
+              cacheKey="debt_loan"
+            />
+          </div>
+
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="space-y-2">
               <Label htmlFor="amount">Amount</Label>
@@ -222,22 +231,9 @@ export function EditDebtLoanModal({ isOpen, onClose, debtLoan, onSuccess }: Edit
                 onChange={handleChange}
                 placeholder="Enter amount"
                 required
+                disabled={isLocked}
               />
             </div>
-            <div className="space-y-2">
-              <Label htmlFor="interest">Interest</Label>
-              <Input
-                id="interest"
-                name="interest"
-                type="number"
-                value={formData.interest}
-                onChange={handleChange}
-                placeholder="Enter interest amount"
-              />
-            </div>
-          </div>
-
-          <div className="grid gap-4 sm:grid-cols-2">
             <div className="space-y-2">
               <Label htmlFor="amount_due">Amount Due</Label>
               <Input
@@ -247,52 +243,91 @@ export function EditDebtLoanModal({ isOpen, onClose, debtLoan, onSuccess }: Edit
                 value={formData.amount_due}
                 onChange={handleChange}
                 placeholder="Enter amount due"
+                disabled={isLocked}
+                className={isLocked ? "bg-muted cursor-not-allowed" : ""}
+              />
+              {isLocked && (
+                <p className="text-xs text-gray-500">
+                  Amount Due is auto-calculated from payment logs. Use "Log Payment" below to record payments.
+                </p>
+              )}
+            </div>
+          </div>
+
+          {/* Interest Rate and Cycle */}
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="space-y-2">
+              <Label htmlFor="interest_rate">Interest %</Label>
+              <Input
+                id="interest_rate"
+                name="interest_rate"
+                type="number"
+                min={0}
+                max={100}
+                step="any"
+                value={formData.interest_rate}
+                onChange={handleChange}
+                placeholder="0–100"
+                disabled={isLocked}
               />
             </div>
             <div className="space-y-2">
-              <Label htmlFor="start_date">Start Date</Label>
-              <Popover>
-                <PopoverTrigger asChild>
-                  <Button
-                    id="start_date"
-                    variant={"outline"}
-                    className={cn("w-full justify-start text-left font-normal")}
-                  >
-                    <CalendarIcon className="mr-2 h-4 w-4" />
-                    {startDate ? format(startDate, "PPP") : <span>Pick a date</span>}
-                  </Button>
-                </PopoverTrigger>
-                <PopoverContent className="w-auto p-0">
-                  <Calendar
-                    mode="single"
-                    selected={startDate}
-                    onSelect={(date) => date && setStartDate(date)}
-                    initialFocus
-                  />
-                </PopoverContent>
-              </Popover>
+              <Label htmlFor="interest_cycle">Interest Cycle</Label>
+              <Select
+                value={formData.interest_cycle}
+                onValueChange={(value) => setFormData((prev) => ({ ...prev, interest_cycle: value }))}
+                disabled={isLocked}
+              >
+                <SelectTrigger id="interest_cycle">
+                  <SelectValue placeholder="Select cycle" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="weekly">Weekly</SelectItem>
+                  <SelectItem value="monthly">Monthly</SelectItem>
+                  <SelectItem value="yearly">Yearly</SelectItem>
+                </SelectContent>
+              </Select>
             </div>
+          </div>
+
+          {/* Interest Amount — read-only, shows stored value */}
+          <div className="space-y-2">
+            <Label htmlFor="interest">Interest Amount</Label>
+            <Input
+              id="interest"
+              name="interest"
+              type="number"
+              value={formData.interest}
+              readOnly
+              disabled={isLocked}
+              placeholder="Calculated interest amount"
+              className="bg-muted cursor-not-allowed"
+            />
           </div>
 
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="space-y-2">
-              <Label htmlFor="due_date">Due Date</Label>
-              <Popover>
-                <PopoverTrigger asChild>
-                  <Button
-                    id="due_date"
-                    variant={"outline"}
-                    className={cn("w-full justify-start text-left font-normal")}
-                  >
-                    <CalendarIcon className="mr-2 h-4 w-4" />
-                    {dueDate ? format(dueDate, "PPP") : <span>Pick a date</span>}
-                  </Button>
-                </PopoverTrigger>
-                <PopoverContent className="w-auto p-0">
-                  <Calendar mode="single" selected={dueDate} onSelect={setDueDate} initialFocus />
-                </PopoverContent>
-              </Popover>
+              <Label htmlFor="start_date">Start Date</Label>
+              <Input
+                id="start_date"
+                type="date"
+                value={startDate}
+                onChange={(e) => setStartDate(e.target.value)}
+              />
             </div>
+            <div className="space-y-2">
+              <Label htmlFor="due_date">Due Date</Label>
+              <Input
+                id="due_date"
+                type="date"
+                value={dueDate}
+                onChange={(e) => setDueDate(e.target.value)}
+                min={startDate}
+              />
+            </div>
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-2">
             <div className="space-y-2">
               <Label htmlFor="status">Status</Label>
               <Select
@@ -309,9 +344,6 @@ export function EditDebtLoanModal({ isOpen, onClose, debtLoan, onSuccess }: Edit
                 </SelectContent>
               </Select>
             </div>
-          </div>
-
-          <div className="grid gap-4 sm:grid-cols-2">
             <div className="space-y-2">
               <Label htmlFor="payment_mode">Payment Mode</Label>
               <Select
@@ -331,16 +363,17 @@ export function EditDebtLoanModal({ isOpen, onClose, debtLoan, onSuccess }: Edit
                 </SelectContent>
               </Select>
             </div>
-            <div className="space-y-2">
-              <Label htmlFor="security">Security</Label>
-              <Input
-                id="security"
-                name="security"
-                value={formData.security}
-                onChange={handleChange}
-                placeholder="Enter security details"
-              />
-            </div>
+          </div>
+
+          <div className="space-y-2">
+            <Label htmlFor="security">Security</Label>
+            <Input
+              id="security"
+              name="security"
+              value={formData.security}
+              onChange={handleChange}
+              placeholder="Enter security details"
+            />
           </div>
 
           <div className="space-y-2">

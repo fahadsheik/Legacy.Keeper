@@ -38,21 +38,21 @@ export default function PermissionRequiredClient({ missingSections, nomineeEmail
       const data = await res.json();
       if (res.ok) {
         toast({
-          title: "Request Sent",
-          description: "Your access request has been sent to your trustee.",
+          title: "✓ Request Sent Successfully",
+          description: "Your trustee will review your access request and respond soon.",
           variant: "default",
         });
       } else {
         toast({
-          title: "Error",
-          description: data?.error || "Failed to send request.",
+          title: "Failed to Send Request",
+          description: data?.error || "An error occurred. Please try again.",
           variant: "destructive",
         });
       }
     } catch (e) {
       toast({
-        title: "Error",
-        description: "Failed to send request.",
+        title: "Network Error",
+        description: "Unable to send request. Please check your connection and try again.",
         variant: "destructive",
       });
     } finally {
@@ -64,6 +64,7 @@ export default function PermissionRequiredClient({ missingSections, nomineeEmail
     <PermissionRequired
       missingSections={missingSections}
       onRequest={handleRequestAccess}
+      loading={loading}
     />
   );
 } 

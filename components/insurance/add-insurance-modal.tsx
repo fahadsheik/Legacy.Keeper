@@ -9,42 +9,20 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
-import { Calendar } from "@/components/ui/calendar"
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
-import { CalendarIcon, X } from "lucide-react"
-import { format } from "date-fns"
-import { cn } from "@/lib/utils"
+import { X } from "lucide-react"
 import { FileUpload } from "@/components/file-upload"
 import { addInsurance } from "@/app/actions/insurance"
 import { useToast } from "@/components/ui/use-toast"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { ensureBucketExists } from "@/lib/supabase/ensure-bucket"
+import { isFutureDate } from "@/lib/utils/age-validation"
 
 export function AddInsuranceModal({ children }: { children: React.ReactNode }) {
   const [open, setOpen] = useState(false)
   const [isSubmitting, setIsSubmitting] = useState(false)
-  const [date, setDate] = useState<Date>()
-  const [attachmentUrl, setAttachmentUrl] = useState<string | null>(null)
-  const [bucketReady, setBucketReady] = useState(false)
+  const [date, setDate] = useState<string>(new Date().toISOString().split('T')[0])
+  const [attachmentFile, setAttachmentFile] = useState<File | null>(null)
+  const [attachmentName, setAttachmentName] = useState<string | null>(null)
   const { toast } = useToast()
-
-  // Check if bucket exists when modal opens
-  useEffect(() => {
-    if (open && !bucketReady) {
-      const checkBucket = async () => {
-        const exists = await ensureBucketExists("insurance")
-        setBucketReady(exists)
-        if (!exists) {
-          toast({
-            title: "Storage Error",
-            description: "Could not initialize storage. File uploads may not work.",
-            variant: "destructive",
-          })
-        }
-      }
-      checkBucket()
-    }
-  }, [open, bucketReady, toast])
 
   const handleOpenDialog = () => {
     setOpen(true)
@@ -57,30 +35,22 @@ export function AddInsuranceModal({ children }: { children: React.ReactNode }) {
     const formData = new FormData(e.currentTarget)
 
     // Add the date in ISO format
-    if (date) {
-      formData.set("date", date.toISOString().split("T")[0])
-    } else {
-      // Set default date to today if not selected
-      formData.set("date", new Date().toISOString().split("T")[0])
-    }
+    formData.set("date", date)
 
-    // Add the attachment URL if available
-    if (attachmentUrl) {
-      formData.set("attachmentUrl", attachmentUrl)
+    // Pass file for upload in the action
+    if (attachmentFile) {
+      formData.set("attachmentFile", attachmentFile)
     }
 
     try {
       const result = await addInsurance(formData)
 
       if (result.success) {
-        toast({
-          title: "Success",
-          description: "Insurance added successfully",
-        })
+        toast({ title: "Success", description: "Insurance added successfully" })
         setOpen(false)
-        // Reset form state
-        setDate(undefined)
-        setAttachmentUrl(null)
+        setDate(new Date().toISOString().split('T')[0])
+        setAttachmentFile(null)
+        setAttachmentName(null)
       } else {
         toast({
           title: "Error",
@@ -100,8 +70,9 @@ export function AddInsuranceModal({ children }: { children: React.ReactNode }) {
     }
   }
 
-  const handleFileUpload = (url: string) => {
-    setAttachmentUrl(url)
+  const handleFileUpload = (file: File | null) => {
+    setAttachmentFile(file)
+    setAttachmentName(file?.name ?? null)
   }
 
   return (
@@ -138,21 +109,14 @@ export function AddInsuranceModal({ children }: { children: React.ReactNode }) {
           </div>
 
           <div className="space-y-2">
-            <Label>Insurance Date</Label>
-            <Popover>
-              <PopoverTrigger asChild>
-                <Button
-                  variant="outline"
-                  className={cn("w-full justify-start text-left font-normal", !date && "text-muted-foreground")}
-                >
-                  <CalendarIcon className="mr-2 h-4 w-4" />
-                  {date ? format(date, "PPP") : "Select date"}
-                </Button>
-              </PopoverTrigger>
-              <PopoverContent className="w-auto p-0">
-                <Calendar mode="single" selected={date} onSelect={setDate} initialFocus />
-              </PopoverContent>
-            </Popover>
+            <Label htmlFor="date">Insurance Date</Label>
+            <Input
+              id="date"
+              type="date"
+              value={date}
+              onChange={(e) => setDate(e.target.value)}
+              max={new Date().toISOString().split('T')[0]}
+            />
           </div>
 
           <div className="space-y-2">
@@ -192,25 +156,15 @@ export function AddInsuranceModal({ children }: { children: React.ReactNode }) {
           <div className="space-y-2">
             <Label>Government ID</Label>
             <div className="border rounded-md p-3">
-              {attachmentUrl ? (
+              {attachmentName ? (
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-sm truncate max-w-[200px]">{attachmentUrl.split("/").pop()}</span>
-                  <div className="flex gap-2">
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() => window.open(attachmentUrl, "_blank")}
-                    >
-                      View
-                    </Button>
-                    <Button type="button" variant="ghost" size="sm" onClick={() => setAttachmentUrl(null)}>
-                      <X className="h-4 w-4" />
-                    </Button>
-                  </div>
+                  <span className="text-sm truncate max-w-[200px]">{attachmentName}</span>
+                  <Button type="button" variant="ghost" size="sm" onClick={() => { setAttachmentFile(null); setAttachmentName(null) }}>
+                    <X className="h-4 w-4" />
+                  </Button>
                 </div>
               ) : (
-                <FileUpload bucket="insurance" onUploadComplete={handleFileUpload} accept=".pdf,.jpg,.jpeg,.png" />
+                <FileUpload bucket="insurance" onFileChange={handleFileUpload} accept=".pdf,.jpg,.jpeg,.png" />
               )}
             </div>
           </div>

@@ -1,202 +1,205 @@
 "use server"
 
-import { createServerClient } from "@/lib/supabase/server"
-import { v4 as uuidv4 } from "uuid"
+import { getAuthenticatedPocketBase } from "@/lib/pocketbase/client"
+import { getUserFromCookie } from "@/lib/pocketbase/auth"
 import { revalidatePath } from "next/cache"
-import type { Insurance } from "@/lib/supabase/database.types"
+import { notifyNomineesAboutFinanceUpdate } from "./nominee-notifications"
 
-export async function getInsuranceCount() {
-  const supabase = createServerClient()
-
-  const { data: session, error: sessionError } = await supabase.auth.getSession()
-  if (sessionError || !session.session?.user) {
-    return { count: 0 }
-  }
-
-  const { count, error } = await supabase
-    .from("insurance")
-    .select("*", { count: "exact", head: true })
-    .eq("user_id", session.session.user.id)
-
-  if (error) {
-    console.error("Error fetching insurance count:", error)
-    return { count: 0 }
-  }
-
-  return { count: count || 0 }
+async function uploadToUserFiles(file: File, userId: string): Promise<string | null> {
+  const pb = await getAuthenticatedPocketBase()
+  const fd = new FormData()
+  fd.append("user_id", userId)
+  fd.append("file", file, file.name)
+  const record = await pb.collection("user_files").create(fd)
+  const rawFile = record.file
+  const filename = Array.isArray(rawFile) ? rawFile[0] : rawFile
+  if (!filename) return null
+  const pbUrl = (process.env.NEXT_PUBLIC_POCKETBASE_URL ?? "http://127.0.0.1:8090").replace(/\/$/, "")
+  return `${pbUrl}/api/files/${record.collectionId}/${record.id}/${encodeURIComponent(filename)}`
 }
 
-export async function getInsuranceList(page = 1, pageSize = 5, insuranceType?: string, searchQuery?: string, userIdOverride?: string) {
-  const supabase = createServerClient()
+export async function getInsuranceCount() {
+  try {
+    const pb = await getAuthenticatedPocketBase()
+    const user = await getUserFromCookie()
+    if (!user) return { count: 0 }
 
-  const { data: session, error: sessionError } = await supabase.auth.getSession()
-  if (sessionError || !session.session?.user) {
+    const records = await pb
+      .collection("insurance")
+      .getFullList({ filter: `user_id = "${user.id}"`, fields: "id" })
+    return { count: records.length }
+  } catch (e: any) {
+    console.error("Error fetching insurance count:", e)
+    return { count: 0 }
+  }
+}
+
+export async function getInsuranceList(
+  page = 1,
+  pageSize = 5,
+  insuranceType?: string,
+  searchQuery?: string,
+  userIdOverride?: string
+) {
+  try {
+    const pb = await getAuthenticatedPocketBase()
+    const user = await getUserFromCookie()
+    if (!user) return { data: [], count: 0 }
+
+    const userId = userIdOverride || user.id
+    const filters: string[] = [`user_id = "${userId}"`]
+
+    if (insuranceType && insuranceType !== "All") {
+      filters.push(`insurance_type = "${insuranceType}"`)
+    }
+    if (searchQuery) {
+      filters.push(`(name ~ "${searchQuery}" || description ~ "${searchQuery}")`)
+    }
+
+    const result = await pb.collection("insurance").getList(page, pageSize, {
+      filter: filters.join(" && "),
+      sort: "-date",
+    })
+
+    return { data: result.items, count: result.totalItems }
+  } catch (e: any) {
+    console.error("Error fetching insurance list:", e)
     return { data: [], count: 0 }
   }
-
-  const userId = userIdOverride || session.session.user.id
-  const startIndex = (page - 1) * pageSize
-
-  let query = supabase
-    .from("insurance")
-    .select("*", { count: "exact" })
-    .eq("user_id", userId)
-    .order("date", { ascending: false })
-
-  // Apply insurance type filter if provided
-  if (insuranceType && insuranceType !== "All") {
-    query = query.eq("insurance_type", insuranceType)
-  }
-
-  // Apply search query if provided
-  if (searchQuery) {
-    query = query.or(`name.ilike.%${searchQuery}%,description.ilike.%${searchQuery}%`)
-  }
-
-  // Pagination
-  const { data, error, count } = await query.range(startIndex, startIndex + pageSize - 1)
-
-  if (error) {
-    console.error("Error fetching insurance list:", error)
-    return { data: [], count: 0 }
-  }
-
-  return { data: data || [], count: count || 0 }
 }
 
 export async function addInsurance(formData: FormData) {
-  const supabase = createServerClient()
-
-  const { data: session, error: sessionError } = await supabase.auth.getSession()
-  if (sessionError || !session.session?.user) {
-    return { success: false, error: "Not authenticated" }
-  }
-
-  const userId = session.session.user.id
-  const name = formData.get("name") as string
-  const insuranceType = formData.get("insuranceType") as Insurance["insurance_type"]
-  const date = (formData.get("date") as string) || new Date().toISOString().split("T")[0]
-  const amount = Number.parseFloat(formData.get("amount") as string) || 0
-  const coveragePeriod = formData.get("coveragePeriod") as string
-  const description = formData.get("description") as string
-  const attachmentUrl = (formData.get("attachmentUrl") as string) || null
-
-  // Validate required fields
-  if (!name || !insuranceType || !date || isNaN(amount)) {
-    return { success: false, error: "Missing required fields" }
-  }
-
-  const newInsurance = {
-    id: uuidv4(),
-    user_id: userId,
-    name,
-    insurance_type: insuranceType,
-    date,
-    amount,
-    coverage_period: coveragePeriod || null,
-    description: description || null,
-    attachment_url: attachmentUrl,
-    created_at: new Date().toISOString(),
-    updated_at: new Date().toISOString(),
-  }
-
   try {
-    const { error } = await supabase.from("insurance").insert(newInsurance)
+    const pb = await getAuthenticatedPocketBase()
+    const user = await getUserFromCookie()
+    if (!user) return { success: false, error: "Not authenticated" }
 
-    if (error) {
-      console.error("Error adding insurance:", error)
-      return { success: false, error: error.message }
+    const name = formData.get("name") as string
+    const insuranceType = formData.get("insuranceType") as string
+    const date = (formData.get("date") as string) || new Date().toISOString().split("T")[0]
+    const amount = Number.parseFloat(formData.get("amount") as string) || 0
+
+    if (!name || !insuranceType || !date || isNaN(amount)) {
+      return { success: false, error: "Missing required fields" }
     }
 
+    // Upload file to user_files if provided, otherwise use existing URL
+    let finalAttachmentUrl: string | null = (formData.get("attachmentUrl") as string) || null
+    const attachmentFile = formData.get("attachmentFile") as File
+    if (attachmentFile && attachmentFile.size > 0) {
+      finalAttachmentUrl = await uploadToUserFiles(attachmentFile, user.id)
+    }
+
+    const data = {
+      user_id: user.id,
+      name,
+      insurance_type: insuranceType,
+      date,
+      amount,
+      coverage_period: (formData.get("coveragePeriod") as string) || null,
+      description: (formData.get("description") as string) || null,
+      attachment_url: finalAttachmentUrl,
+      nominee_access: (formData.get("nominee_access") as string) || "immediate",
+      access_date: (formData.get("access_date") as string) || null,
+    }
+
+    const record = await pb.collection("insurance").create(data)
+    
+    // Notify nominees with immediate access
+    await notifyNomineesAboutFinanceUpdate({
+      userId: user.id,
+      itemTitle: name,
+      itemType: "insurance",
+      action: "added",
+      category: "Family",
+      dashboardPath: "/dashboard/insurance",
+    })
+    
     revalidatePath("/dashboard/insurance")
-    return { success: true }
-  } catch (err) {
-    console.error("Exception adding insurance:", err)
-    return { success: false, error: "Failed to add insurance" }
+    return { success: true, data: record }
+  } catch (e: any) {
+    console.error("Exception adding insurance:", e)
+    return { success: false, error: e.message ?? "Failed to add insurance" }
   }
 }
 
 export async function updateInsurance(formData: FormData) {
-  const supabase = createServerClient()
+  try {
+    const pb = await getAuthenticatedPocketBase()
+    const user = await getUserFromCookie()
+    if (!user) return { success: false, error: "Not authenticated" }
 
-  const { data: session, error: sessionError } = await supabase.auth.getSession()
-  if (sessionError || !session.session?.user) {
-    return { success: false, error: "Not authenticated" }
+    const id = formData.get("id") as string
+
+    // Upload new file if provided, keep existing URL, or clear if removed
+    let finalAttachmentUrl: string | null | undefined = undefined
+    const attachmentFile = formData.get("attachmentFile") as File
+    if (attachmentFile && attachmentFile.size > 0) {
+      finalAttachmentUrl = await uploadToUserFiles(attachmentFile, user.id)
+    } else if (formData.get("removeAttachmentUrl")) {
+      finalAttachmentUrl = null
+    } else if (formData.get("attachmentUrl")) {
+      finalAttachmentUrl = formData.get("attachmentUrl") as string
+    }
+
+    const updateData: Record<string, unknown> = {
+      name: formData.get("name") as string,
+      insurance_type: formData.get("insuranceType") as string,
+      date: formData.get("date") as string,
+      amount: Number.parseFloat(formData.get("amount") as string),
+      coverage_period: (formData.get("coveragePeriod") as string) || null,
+      description: (formData.get("description") as string) || null,
+      nominee_access: (formData.get("nominee_access") as string) || "immediate",
+      access_date: (formData.get("access_date") as string) || null,
+    }
+    if (finalAttachmentUrl !== undefined) updateData.attachment_url = finalAttachmentUrl
+
+    const record = await pb.collection("insurance").update(id, updateData)
+    
+    // Notify nominees with immediate access
+    const name = formData.get("name") as string
+    await notifyNomineesAboutFinanceUpdate({
+      userId: user.id,
+      itemTitle: name,
+      itemType: "insurance",
+      action: "updated",
+      category: "Family",
+      dashboardPath: "/dashboard/insurance",
+    })
+    
+    revalidatePath("/dashboard/insurance")
+    return { success: true, data: record }
+  } catch (e: any) {
+    console.error("Error updating insurance:", e)
+    return { success: false, error: e.message ?? "Failed to update insurance" }
   }
-
-  const id = formData.get("id") as string
-  const name = formData.get("name") as string
-  const insuranceType = formData.get("insuranceType") as Insurance["insurance_type"]
-  const date = formData.get("date") as string
-  const amount = Number.parseFloat(formData.get("amount") as string)
-  const coveragePeriod = formData.get("coveragePeriod") as string
-  const description = formData.get("description") as string
-  const attachmentUrl = (formData.get("attachmentUrl") as string) || null
-
-  const updatedInsurance = {
-    name,
-    insurance_type: insuranceType,
-    date,
-    amount,
-    coverage_period: coveragePeriod || null,
-    description: description || null,
-    attachment_url: attachmentUrl,
-    updated_at: new Date().toISOString(),
-  }
-
-  const { error } = await supabase
-    .from("insurance")
-    .update(updatedInsurance)
-    .eq("id", id)
-    .eq("user_id", session.session.user.id)
-
-  if (error) {
-    console.error("Error updating insurance:", error)
-    return { success: false, error: error.message }
-  }
-
-  revalidatePath("/dashboard/insurance")
-  return { success: true }
 }
 
 export async function deleteInsurance(id: string) {
-  const supabase = createServerClient()
+  try {
+    const pb = await getAuthenticatedPocketBase()
+    const user = await getUserFromCookie()
+    if (!user) return { success: false, error: "Not authenticated" }
 
-  const { data: session, error: sessionError } = await supabase.auth.getSession()
-  if (sessionError || !session.session?.user) {
-    return { success: false, error: "Not authenticated" }
+    await pb.collection("insurance").delete(id)
+    revalidatePath("/dashboard/insurance")
+    return { success: true }
+  } catch (e: any) {
+    console.error("Error deleting insurance:", e)
+    return { success: false, error: e.message ?? "Failed to delete insurance" }
   }
-
-  const { error } = await supabase.from("insurance").delete().eq("id", id).eq("user_id", session.session.user.id)
-
-  if (error) {
-    console.error("Error deleting insurance:", error)
-    return { success: false, error: error.message }
-  }
-
-  revalidatePath("/dashboard/insurance")
-  return { success: true }
 }
 
 export async function getInsuranceById(id: string) {
-  const supabase = createServerClient()
+  try {
+    const pb = await getAuthenticatedPocketBase()
+    const user = await getUserFromCookie()
+    if (!user) return { data: null, error: "Not authenticated" }
 
-  const { data: session, error: sessionError } = await supabase.auth.getSession()
-  if (sessionError || !session.session?.user) {
-    return { data: null, error: "Not authenticated" }
+    const record = await pb.collection("insurance").getOne(id)
+    return { data: record, error: null }
+  } catch (e: any) {
+    console.error("Error fetching insurance:", e)
+    return { data: null, error: e.message ?? "Record not found" }
   }
-
-  const { data, error } = await supabase
-    .from("insurance")
-    .select("*")
-    .eq("id", id)
-    .eq("user_id", session.session.user.id)
-    .single()
-
-  if (error) {
-    console.error("Error fetching insurance:", error)
-    return { data: null, error: error.message }
-  }
-
-  return { data, error: null }
 }

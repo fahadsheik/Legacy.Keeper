@@ -2,12 +2,8 @@
 
 import { useState, useEffect } from "react"
 import { Button } from "@/components/ui/button"
-import { Calendar } from "@/components/ui/calendar"
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { cn } from "@/lib/utils"
-import { format } from "date-fns"
-import { CalendarIcon } from "lucide-react"
 import { Label } from "@/components/ui/label"
 
 interface TransactionFilterProps {
@@ -30,11 +26,29 @@ interface TransactionFilterProps {
 
 export function TransactionFilter({ filters, onFilterChange, onClose }: TransactionFilterProps) {
   const [localFilters, setLocalFilters] = useState(filters)
+  const [fromDate, setFromDate] = useState<string>(
+    filters.dateRange.from ? filters.dateRange.from.toISOString().split('T')[0] : ''
+  )
+  const [toDate, setToDate] = useState<string>(
+    filters.dateRange.to ? filters.dateRange.to.toISOString().split('T')[0] : ''
+  )
 
   const handleChange = (key: keyof typeof filters, value: any) => {
     const newFilters = { ...localFilters, [key]: value }
     setLocalFilters(newFilters)
     onFilterChange(newFilters)
+  }
+
+  const handleFromDateChange = (dateString: string) => {
+    setFromDate(dateString)
+    const date = dateString ? new Date(dateString + 'T00:00:00') : undefined
+    handleChange("dateRange", { ...localFilters.dateRange, from: date })
+  }
+
+  const handleToDateChange = (dateString: string) => {
+    setToDate(dateString)
+    const date = dateString ? new Date(dateString + 'T00:00:00') : undefined
+    handleChange("dateRange", { ...localFilters.dateRange, to: date })
   }
 
   return (
@@ -62,58 +76,26 @@ export function TransactionFilter({ filters, onFilterChange, onClose }: Transact
       <div>
         <Label>Date Range</Label>
         <div className="grid gap-2">
-          <Popover>
-            <PopoverTrigger asChild>
-              <Button
-                variant="outline"
-                className={cn(
-                  "w-full justify-start text-left font-normal",
-                  !localFilters.dateRange.from && "text-muted-foreground"
-                )}
-              >
-                <CalendarIcon className="mr-2 h-4 w-4" />
-                {localFilters.dateRange.from ? (
-                  format(localFilters.dateRange.from, "PPP")
-                ) : (
-                  <span>Pick a date</span>
-                )}
-              </Button>
-            </PopoverTrigger>
-            <PopoverContent className="w-auto p-0">
-              <Calendar
-                mode="single"
-                selected={localFilters.dateRange.from}
-                onSelect={(date) => handleChange("dateRange", { ...localFilters.dateRange, from: date })}
-                initialFocus
-              />
-            </PopoverContent>
-          </Popover>
-          <Popover>
-            <PopoverTrigger asChild>
-              <Button
-                variant="outline"
-                className={cn(
-                  "w-full justify-start text-left font-normal",
-                  !localFilters.dateRange.to && "text-muted-foreground"
-                )}
-              >
-                <CalendarIcon className="mr-2 h-4 w-4" />
-                {localFilters.dateRange.to ? (
-                  format(localFilters.dateRange.to, "PPP")
-                ) : (
-                  <span>Pick a date</span>
-                )}
-              </Button>
-            </PopoverTrigger>
-            <PopoverContent className="w-auto p-0">
-              <Calendar
-                mode="single"
-                selected={localFilters.dateRange.to}
-                onSelect={(date) => handleChange("dateRange", { ...localFilters.dateRange, to: date })}
-                initialFocus
-              />
-            </PopoverContent>
-          </Popover>
+          <div>
+            <Label htmlFor="from-date" className="text-xs text-muted-foreground">From</Label>
+            <Input
+              id="from-date"
+              type="date"
+              value={fromDate}
+              onChange={(e) => handleFromDateChange(e.target.value)}
+              max={toDate || undefined}
+            />
+          </div>
+          <div>
+            <Label htmlFor="to-date" className="text-xs text-muted-foreground">To</Label>
+            <Input
+              id="to-date"
+              type="date"
+              value={toDate}
+              onChange={(e) => handleToDateChange(e.target.value)}
+              min={fromDate || undefined}
+            />
+          </div>
         </div>
       </div>
 

@@ -1,36 +1,48 @@
 "use server"
 
-import { createClient } from "@supabase/supabase-js"
+import { getAuthenticatedPocketBase } from "@/lib/pocketbase/client"
 
 export async function getNomineeDetails(token: string) {
   try {
-    // Use service role for this operation since we don't have the user's session yet
-    const supabaseAdmin = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!)
+    const pb = await getAuthenticatedPocketBase()
 
-    // Find the nominee with this token
-    const { data: nominee, error: fetchError } = await supabaseAdmin
-      .from("nominees")
-      .select("*, users:user_id(*)")
-      .eq("invitation_token", token)
-      .single()
+    const nominees = await pb
+      .collection("nominees")
+      .getFullList({ filter: `invitation_token = "${token}"` })
 
-    if (fetchError) {
-      console.error("Error fetching nominee:", fetchError)
+    if (nominees.length === 0) {
       return { success: false, error: "Invalid or expired invitation token" }
     }
 
-    // Return the nominee details
+    const nominee = nominees[0]
+
+    let inviter: any = null
+    try {
+      inviter = await pb.collection("users").getOne(nominee.user_id)
+    } catch {
+      // Continue without inviter data
+    }
+
     return {
       success: true,
       data: {
         id: nominee.id,
         name: nominee.name,
-        inviterName: nominee.users?.name || nominee.users?.email || "Unknown",
-        inviterEmail: nominee.users?.email || "Unknown",
-        inviterProfileUrl: nominee.users?.profile_photo_url || null,
+        email: nominee.email,
+        accessCategories: (() => {
+          try {
+            const raw = nominee.access_categories
+            if (Array.isArray(raw)) return raw
+            if (typeof raw === "string") return JSON.parse(raw)
+            return []
+          } catch { return [] }
+        })(),
+        inviterName: inviter?.name || inviter?.email || "Unknown",
+        inviterEmail: inviter?.email || "Unknown",
+        inviterProfileUrl: inviter?.profile_photo_url || null,
       },
     }
-  } catch (error) {
+  } catch (error: any) {
     console.error("Error in getNomineeDetails:", error)
     return { success: false, error: String(error) }
   }
@@ -39,68 +51,61 @@ export async function getNomineeDetails(token: string) {
 export async function verifyInvitation(token: string, action: "accept" | "reject") {
   try {
     console.log("[verifyInvitation] Called with token:", token, "action:", action)
-    const supabaseAdmin = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!)
+    const pb = await getAuthenticatedPocketBase()
 
-    // Find the nominee with this token
-    const { data: nominee, error: fetchError } = await supabaseAdmin
-      .from("nominees")
-      .select("*")
-      .eq("invitation_token", token)
-      .single()
-    console.log("[verifyInvitation] nominee fetch result:", nominee, fetchError)
+    const nominees = await pb
+      .collection("nominees")
+      .getFullList({ filter: `invitation_token = "${token}"` })
 
-    if (fetchError) {
-      console.error("[verifyInvitation] Error fetching nominee:", fetchError)
+    console.log("[verifyInvitation] nominee fetch result:", nominees)
+
+    if (nominees.length === 0) {
       return { success: false, error: "Invalid or expired invitation token" }
     }
 
-    // Update the nominee status
+    const nominee = nominees[0]
     const now = new Date().toISOString()
-    const { error: updateError } = await supabaseAdmin
-      .from("nominees")
-      .update({
-        status: action === "accept" ? "accepted" : "rejected",
-        invitation_responded_at: now,
-      })
-      .eq("id", nominee.id)
-    console.log("[verifyInvitation] nominee update error:", updateError)
 
-    if (updateError) {
-      console.error("[verifyInvitation] Error updating nominee status:", updateError)
-      return { success: false, error: `Error updating nominee status: ${updateError.message}` }
-    }
+    await pb.collection("nominees").update(nominee.id, {
+      status: action === "accept" ? "accepted" : "rejected",
+      invitation_responded_at: now,
+    })
+
+    console.log("[verifyInvitation] nominee updated successfully")
 
     // If action is 'accept', assign nominee role in user_roles
     if (action === "accept") {
-      // Find the user by nominee email
-      const { data: user, error: userError } = await supabaseAdmin
-        .from("users")
-        .select("id")
-        .eq("email", nominee.email)
-        .single()
-      console.log("[verifyInvitation] nominee user fetch:", user, userError)
-      if (!userError && user) {
-        // Get the 'nominee' role id
-        const { data: role, error: roleError } = await supabaseAdmin
-          .from("roles")
-          .select("id")
-          .eq("name", "nominee")
-          .single()
-        console.log("[verifyInvitation] nominee role fetch:", role, roleError)
-        if (!roleError && role) {
-          const { error: insertRoleError } = await supabaseAdmin.from("user_roles").insert({
-            user_id: user.id,
-            role_id: role.id,
-            related_user_id: nominee.user_id, // inviter
-            created_at: new Date().toISOString(),
-          })
-          console.log("[verifyInvitation] user_roles insert error:", insertRoleError)
+      try {
+        const nomineeUsers = await pb
+          .collection("users")
+          .getFullList({ filter: `email = "${nominee.email}"` })
+
+        console.log("[verifyInvitation] nominee user fetch:", nomineeUsers)
+
+        if (nomineeUsers.length > 0) {
+          const roles = await pb
+            .collection("roles")
+            .getFullList({ filter: `name = "nominee"` })
+
+          console.log("[verifyInvitation] nominee role fetch:", roles)
+
+          if (roles.length > 0) {
+            await pb.collection("user_roles").create({
+              user_id: nomineeUsers[0].id,
+              role_id: roles[0].id,
+              related_user_id: nominee.user_id,
+            })
+            console.log("[verifyInvitation] user_roles insert successful")
+          }
         }
+      } catch (roleError: any) {
+        console.error("[verifyInvitation] Error assigning nominee role:", roleError)
+        // Non-fatal: role assignment failure should not block invitation acceptance
       }
     }
 
     return { success: true, action }
-  } catch (error) {
+  } catch (error: any) {
     console.error("[verifyInvitation] Error in verifyInvitation:", error)
     return { success: false, error: String(error) }
   }

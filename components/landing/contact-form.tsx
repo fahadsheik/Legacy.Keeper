@@ -53,12 +53,12 @@ export function ContactForm() {
           </p>
         </div>
 
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 sm:gap-8">
           {/* Contact Form */}
           <div className="lg:col-span-2">
-            <div className="bg-white rounded-lg shadow-md p-8">
-              <h2 className="text-2xl font-bold mb-6">Get in Touch</h2>
-              <form onSubmit={handleSubmit} className="space-y-6">
+            <div className="bg-white rounded-lg shadow-md p-6 sm:p-8">
+              <h2 className="text-xl sm:text-2xl font-bold mb-6">Get in Touch</h2>
+              <form onSubmit={handleSubmit} className="space-y-4 sm:space-y-6">
                 <div>
                   <label htmlFor="name" className="block text-sm font-medium text-gray-700 mb-1">
                     Name
@@ -69,6 +69,7 @@ export function ContactForm() {
                     value={formData.name}
                     onChange={handleChange}
                     placeholder="Enter Your Name"
+                    className="min-h-[44px]"
                     required
                   />
                 </div>
@@ -84,6 +85,7 @@ export function ContactForm() {
                     value={formData.email}
                     onChange={handleChange}
                     placeholder="Enter Your Email"
+                    className="min-h-[44px]"
                     required
                   />
                 </div>
@@ -98,6 +100,7 @@ export function ContactForm() {
                     value={formData.phone}
                     onChange={handleChange}
                     placeholder="Enter Your Phone Number"
+                    className="min-h-[44px]"
                     required
                   />
                 </div>
@@ -113,66 +116,67 @@ export function ContactForm() {
                     onChange={handleChange}
                     placeholder="Enter Your Message"
                     rows={5}
+                    className="min-h-[120px]"
                     required
                   />
                 </div>
 
-                <Button type="submit" className="w-full bg-blue-900 hover:bg-blue-800" disabled={isSubmitting}>
+                <Button type="submit" className="w-full bg-blue-900 hover:bg-blue-800 min-h-[44px]" disabled={isSubmitting}>
                   {isSubmitting ? "Submitting..." : "Submit"}
                 </Button>
 
                 {submitMessage && (
-                  <div className="mt-4 p-3 bg-green-100 text-green-700 rounded-md">{submitMessage}</div>
+                  <div className="mt-4 p-3 bg-green-100 text-green-700 rounded-md text-sm sm:text-base">{submitMessage}</div>
                 )}
               </form>
             </div>
           </div>
 
           {/* Contact Info */}
-          <div className="space-y-6">
+          <div className="space-y-4 sm:space-y-6">
             {/* Chat With Us */}
-            <div className="bg-white rounded-lg shadow-md p-6">
-              <h3 className="text-xl font-bold mb-4">Chat With Us</h3>
-              <p className="text-gray-600 mb-4">Speak to our friendly team via live chat</p>
-              <div className="flex items-center">
+            <div className="bg-white rounded-lg shadow-md p-4 sm:p-6">
+              <h3 className="text-lg sm:text-xl font-bold mb-4">Chat With Us</h3>
+              <p className="text-sm sm:text-base text-gray-600 mb-4">Speak to our friendly team via live chat</p>
+              <div className="flex items-center min-h-[44px]">
                 <MessageSquare className="h-5 w-5 text-blue-600 mr-2" />
-                <a href="#" className="text-blue-600 hover:underline">
+                <a href="#" className="text-sm sm:text-base text-blue-600 hover:underline">
                   Start a chat
                 </a>
               </div>
-              <div className="flex items-center mt-2">
+              <div className="flex items-center mt-2 min-h-[44px]">
                 <MessageSquare className="h-5 w-5 text-blue-600 mr-2" />
-                <a href="#" className="text-blue-600 hover:underline">
+                <a href="#" className="text-sm sm:text-base text-blue-600 hover:underline">
                   Raise an email
                 </a>
               </div>
-              <div className="flex items-center mt-2">
+              <div className="flex items-center mt-2 min-h-[44px]">
                 <MessageSquare className="h-5 w-5 text-blue-600 mr-2" />
-                <a href="#" className="text-blue-600 hover:underline">
+                <a href="#" className="text-sm sm:text-base text-blue-600 hover:underline">
                   Message on our X
                 </a>
               </div>
             </div>
 
             {/* Call Us */}
-            <div className="bg-white rounded-lg shadow-md p-6">
-              <h3 className="text-xl font-bold mb-4">Call Us</h3>
-              <p className="text-gray-600 mb-4">Call our team Mon-Fri from 9am to 5pm</p>
-              <div className="flex items-center">
+            <div className="bg-white rounded-lg shadow-md p-4 sm:p-6">
+              <h3 className="text-lg sm:text-xl font-bold mb-4">Call Us</h3>
+              <p className="text-sm sm:text-base text-gray-600 mb-4">Call our team Mon-Fri from 9am to 5pm</p>
+              <div className="flex items-center min-h-[44px]">
                 <Phone className="h-5 w-5 text-blue-600 mr-2" />
-                <a href="tel:+911234567890" className="text-blue-600 hover:underline">
+                <a href="tel:+911234567890" className="text-sm sm:text-base text-blue-600 hover:underline">
                   +91 1234567890
                 </a>
               </div>
             </div>
 
             {/* Visit Us */}
-            <div className="bg-white rounded-lg shadow-md p-6">
-              <h3 className="text-xl font-bold mb-4">Visit Us</h3>
-              <p className="text-gray-600 mb-4">If you want to meet us come to office</p>
+            <div className="bg-white rounded-lg shadow-md p-4 sm:p-6">
+              <h3 className="text-lg sm:text-xl font-bold mb-4">Visit Us</h3>
+              <p className="text-sm sm:text-base text-gray-600 mb-4">If you want to meet us come to office</p>
               <div className="flex items-start">
                 <MapPin className="h-5 w-5 text-blue-600 mr-2 flex-shrink-0 mt-1" />
-                <address className="not-italic text-gray-600">
+                <address className="not-italic text-sm sm:text-base text-gray-600">
                   Vinayagar Tech Street,
                   <br />
                   Koramangala, Chennai

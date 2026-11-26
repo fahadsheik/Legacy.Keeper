@@ -1,0 +1,87 @@
+# Implementation Plan
+
+- [x] 1. Write bug condition exploration test
+  - **Property 1: Bug Condition** - Emergency Notifications Not Created in PocketBase
+  - **CRITICAL**: This test MUST FAIL on unfixed code - failure confirms the bug exists
+  - **DO NOT attempt to fix the test or the code when it fails**
+  - **NOTE**: This test encodes the expected behavior - it will validate the fix when it passes after implementation
+  - **GOAL**: Surface counterexamples that demonstrate emergency notifications are not being created in PocketBase
+  - **Scoped PBT Approach**: Scope the property to concrete failing cases - emergency request submissions with at least one admin user having emergency permissions
+  - Test that emergency request submission creates notifications in PocketBase's `notifications` collection (not Supabase's `internal_notifications`)
+  - Test that admins with emergency permissions receive notifications visible in their dashboard
+  - Test that notification structure matches death incident pattern (user_id, title, message, type, is_read, data)
+  - Run test on UNFIXED code
+  - **EXPECTED OUTCOME**: Test FAILS (this is correct - it proves the bug exists)
+  - Document counterexamples found:
+    - Emergency notifications not created in PocketBase
+    - Console logs show Supabase insertion attempts/failures
+    - Admins do not see emergency notifications in dashboard
+  - Mark task complete when test is written, run, and failure is documented
+  - _Requirements: 1.1, 1.2, 1.3, 2.1, 2.2, 2.3_
+
+- [ ] 2. Write preservation property tests (BEFORE implementing fix)
+  - **Property 2: Preservation** - Death Incidents, Email Notifications, and Fire-and-Forget Pattern
+  - **IMPORTANT**: Follow observation-first methodology
+  - Observe behavior on UNFIXED code for non-buggy inputs:
+    - Death incident notifications are created in PocketBase's `notifications` collection
+    - Emergency request emails are sent to operations team
+    - Emergency requests are created in `emergency_requests` table
+    - Notification failures don't break emergency request submission
+  - Write property-based tests capturing observed behavior patterns:
+    - For all death incident reports, notifications are created in PocketBase with correct structure
+    - For all emergency requests, operations team emails are sent successfully
+    - For all emergency requests, records are created in Supabase `emergency_requests` table
+    - For all emergency requests with notification failures, request submission still succeeds
+  - Property-based testing generates many test cases for stronger guarantees
+  - Run tests on UNFIXED code
+  - **EXPECTED OUTCOME**: Tests PASS (this confirms baseline behavior to preserve)
+  - Mark task complete when tests are written, run, and passing on unfixed code
+  - _Requirements: 3.1, 3.2, 3.3, 3.4, 3.5_
+
+- [ ] 3. Fix emergency notification system to use PocketBase
+
+  - [ ] 3.1 Implement the fix in /api/emergency/submit/route.ts
+    - Import PocketBase client (`getAuthenticatedPocketBase` from `@/lib/pocketbase/client`)
+    - Replace Supabase notification logic with PocketBase-based notification creation
+    - Query `admin_user_roles` collection from PocketBase (not Supabase)
+    - Create notifications in PocketBase's `notifications` collection (not Supabase's `internal_notifications`)
+    - Follow the exact pattern used in `app/actions/legacy-protocol.ts` reportIncident function (lines 117-145)
+    - Maintain fire-and-forget pattern with try-catch and console.error logging
+    - Match notification structure from death incidents:
+      - `user_id`: Admin user ID from `admin_user_roles`
+      - `title`: "New Emergency Access Request"
+      - `message`: Descriptive message with requester name, owner name, and request type
+      - `type`: "alert"
+      - `is_read`: false
+      - `data`: JSON object with relevant context (emergency request ID, requester info, etc.)
+    - Maintain permission filtering logic (admins with emergency permissions only)
+    - _Bug_Condition: isBugCondition(input) where input.endpoint = "/api/emergency/submit" AND input.attempts_notification_creation = true AND notification_target_table = "internal_notifications" (Supabase)_
+    - _Expected_Behavior: Emergency notifications SHALL be created in PocketBase's `notifications` collection, making them visible to admins in their dashboard_
+    - _Preservation: Death incident notifications, emergency request creation, email notifications, and fire-and-forget pattern must remain unchanged_
+    - _Requirements: 1.1, 1.2, 1.3, 2.1, 2.2, 2.3, 2.4, 3.1, 3.2, 3.3, 3.4, 3.5_
+
+  - [ ] 3.2 Verify bug condition exploration test now passes
+    - **Property 1: Expected Behavior** - Emergency Notifications Created in PocketBase
+    - **IMPORTANT**: Re-run the SAME test from task 1 - do NOT write a new test
+    - The test from task 1 encodes the expected behavior
+    - When this test passes, it confirms the expected behavior is satisfied
+    - Run bug condition exploration test from step 1
+    - **EXPECTED OUTCOME**: Test PASSES (confirms bug is fixed)
+    - Verify emergency notifications are created in PocketBase's `notifications` collection
+    - Verify admins with emergency permissions see notifications in their dashboard
+    - Verify notification structure matches death incident pattern
+    - _Requirements: 2.1, 2.2, 2.3_
+
+  - [ ] 3.3 Verify preservation tests still pass
+    - **Property 2: Preservation** - Death Incidents, Email Notifications, and Fire-and-Forget Pattern
+    - **IMPORTANT**: Re-run the SAME tests from task 2 - do NOT write new tests
+    - Run preservation property tests from step 2
+    - **EXPECTED OUTCOME**: Tests PASS (confirms no regressions)
+    - Confirm death incident notifications still work correctly
+    - Confirm emergency request emails still sent to operations team
+    - Confirm emergency requests still created in Supabase table
+    - Confirm fire-and-forget pattern still works (notification failures don't break submission)
+    - _Requirements: 3.1, 3.2, 3.3, 3.4, 3.5_
+
+- [ ] 4. Checkpoint - Ensure all tests pass
+  - Ensure all tests pass, ask the user if questions arise.

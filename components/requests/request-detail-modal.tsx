@@ -1,5 +1,6 @@
 "use client"
 
+import { useState } from "react"
 import { X, Calendar } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -9,6 +10,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import type { RequestData } from "@/types/request"
 import Image from "next/image"
+import { FileViewerModal } from "@/components/file-viewer-modal"
 
 interface RequestDetailModalProps {
   request: RequestData
@@ -20,7 +22,9 @@ interface RequestDetailModalProps {
 }
 
 export function RequestDetailModal({ request, isOpen, onClose, onReject, onApprove, mode = 'received' }: RequestDetailModalProps) {
+  const [viewerUrl, setViewerUrl] = useState<string | null>(null)
   return (
+    <>
     <Dialog open={isOpen} onOpenChange={onClose}>
       <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto p-0 sm:rounded-lg">
         <DialogHeader className="sticky top-0 z-10 border-b bg-white px-6 py-4">
@@ -40,7 +44,7 @@ export function RequestDetailModal({ request, isOpen, onClose, onReject, onAppro
               <Input id="request-title" value={request.title} readOnly />
             </div>
             <div className="space-y-2">
-              <Label htmlFor="request-date">Date</Label>
+              <Label htmlFor="request-date">Request Date</Label>
               <div className="relative">
                 <Input id="request-date" value={request.date} readOnly />
                 <Calendar className="absolute right-3 top-2.5 h-4 w-4 text-gray-500" />
@@ -115,7 +119,7 @@ export function RequestDetailModal({ request, isOpen, onClose, onReject, onAppro
                   variant="outline"
                   size="sm"
                   className="text-blue-600"
-                  onClick={() => window.open(request.attachment, "_blank")}
+                  onClick={() => setViewerUrl(request.attachment!)}
                 >
                   View Attachment
                 </Button>
@@ -138,5 +142,7 @@ export function RequestDetailModal({ request, isOpen, onClose, onReject, onAppro
         </div>
       </DialogContent>
     </Dialog>
+    {viewerUrl && <FileViewerModal url={viewerUrl} title="Attachment" onClose={() => setViewerUrl(null)} />}
+    </>
   )
 }

@@ -1,8 +1,10 @@
 "use client";
 
+export const dynamic = 'force-dynamic';
+
 import { useEffect, useState } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
-import { createClient } from "@/lib/supabase/client";
+import { getPocketBase } from "@/lib/pocketbase/client";
 import { useUserProfile } from "@/hooks/useUserProfile";
 import { useRazorpayPayment } from "@/hooks/useRazorpayPayment";
 import dynamic from "next/dynamic";

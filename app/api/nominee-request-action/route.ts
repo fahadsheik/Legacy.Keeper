@@ -1,166 +1,84 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createAdminClient } from "@/lib/supabase/admin";
+import { getAuthenticatedPocketBase } from "@/lib/pocketbase/client";
 
-// Mark this route as dynamic
 export const dynamic = 'force-dynamic'
 
 export async function POST(request: NextRequest) {
   try {
     const body = await request.json();
-    console.log("[nominee-request-action] Incoming body:", body);
     const { notificationId, action } = body;
+
     if (!notificationId || !["accept", "reject"].includes(action)) {
-      console.error("[nominee-request-action] Invalid request params:", { notificationId, action });
       return NextResponse.json({ error: "Invalid request" }, { status: 400 });
     }
-    const supabase = createAdminClient();
 
-    // Fetch the notification
-    const { data: notif, error: notifError } = await supabase
-      .from("notifications")
-      .select("*, data")
-      .eq("id", notificationId)
-      .single();
-    console.log("[nominee-request-action] Notification fetch:", notif, notifError);
-    if (notifError || !notif) {
-      console.error("[nominee-request-action] Notification not found:", notifError);
+    const pb = await getAuthenticatedPocketBase();
+
+    let notif: Record<string, unknown>;
+    try {
+      notif = await pb.collection("notifications").getOne(notificationId);
+    } catch {
       return NextResponse.json({ error: "Notification not found" }, { status: 404 });
     }
 
-    const { nomineeId, nomineeEmail, requestedSections } = notif.data || {};
-    console.log("[nominee-request-action] Notification data:", notif.data);
+    let data: any = {}
+    try {
+      data = typeof notif.data === "string" ? JSON.parse(notif.data as string) : (notif.data ?? {})
+    } catch {}
 
-    // Validate based on notification type
-    if (notif.type === "nominee_request") {
-      // For nominee requests, we only need nomineeId
-      if (!nomineeId) {
-        console.error("[nominee-request-action] Invalid nominee request data:", notif.data);
-        return NextResponse.json({ error: "Invalid nominee request data" }, { status: 400 });
-      }
-    } else if (notif.type === "invitation_received") {
-      // For access requests, we need all fields
-      if (!nomineeId || !nomineeEmail || !Array.isArray(requestedSections)) {
-        console.error("[nominee-request-action] Invalid access request data:", notif.data);
-        return NextResponse.json({ error: "Invalid access request data" }, { status: 400 });
-      }
-    } else {
-      console.error("[nominee-request-action] Unsupported notification type:", notif.type);
-      return NextResponse.json({ error: "Unsupported notification type" }, { status: 400 });
+    const { nomineeId, requestedSections, nomineeToken } = data
+
+    if (!nomineeId) {
+      return NextResponse.json({ error: "Invalid notification data" }, { status: 400 });
     }
 
-    // Accept: update nominee's access_categories
+    let nominee: Record<string, unknown>;
+    try {
+      nominee = await pb.collection("nominees").getOne(nomineeId);
+    } catch {
+      return NextResponse.json({ error: "Nominee not found" }, { status: 404 });
+    }
+
     if (action === "accept") {
-      // Fetch nominee
-      const { data: nominee, error: nomineeError } = await supabase
-        .from("nominees")
-        .select("id, access_categories, email")
-        .eq("id", nomineeId)
-        .single();
-      console.log("[nominee-request-action] Nominee fetch (accept):", nominee, nomineeError);
-      if (nomineeError || !nominee) {
-        console.error("[nominee-request-action] Nominee not found (accept):", nomineeError);
-        return NextResponse.json({ error: "Nominee not found" }, { status: 404 });
-      }
+      // Merge requested sections into nominee's access_categories
+      const current: string[] = Array.isArray(nominee.access_categories)
+        ? nominee.access_categories as string[]
+        : []
+      const sections: string[] = Array.isArray(requestedSections) ? requestedSections : []
+      const merged = Array.from(new Set([...current, ...sections]))
+      await pb.collection("nominees").update(nomineeId, { access_categories: merged })
 
-      if (notif.type === "invitation_received") {
-        // For access requests, merge access categories
-        const current = Array.isArray(nominee.access_categories) ? nominee.access_categories : [];
-        const merged = Array.from(new Set([...current, ...requestedSections]));
-        // Update nominee
-        const { error: updateError } = await supabase
-          .from("nominees")
-          .update({ access_categories: merged })
-          .eq("id", nomineeId);
-        console.log("[nominee-request-action] Nominee update error (accept):", updateError);
-        if (updateError) {
-          return NextResponse.json({ error: "Failed to update nominee" }, { status: 500 });
+      // Notify the nominee that access was granted
+      // Find the nominee's user account by their invitation token or email
+      try {
+        const nomineeEmail = (nominee.email as string) ?? data.nomineeEmail
+        if (nomineeEmail) {
+          const nomineeUsers = await pb.collection("users").getFullList({
+            filter: `email = "${nomineeEmail}"`,
+          })
+          if (nomineeUsers.length > 0) {
+            const sectionLabel = sections.length === 1 ? `"${sections[0]}"` : `${sections.length} sections`
+            await pb.collection("notifications").create({
+              user_id: nomineeUsers[0].id,
+              title: "Access Granted",
+              message: `Your trustee has approved your request. You now have access to ${sectionLabel}.`,
+              type: "access_granted",
+              is_read: false,
+              data: JSON.stringify({ grantedSections: sections, nomineeId }),
+            })
+          }
         }
-      } else {
-        // For nominee requests, update status to accepted
-        const { error: updateError } = await supabase
-          .from("nominees")
-          .update({ status: "accepted" })
-          .eq("id", nomineeId);
-        if (updateError) {
-          return NextResponse.json({ error: "Failed to update nominee status" }, { status: 500 });
-        }
+      } catch {
+        // Non-fatal
       }
-
-      // Look up nominee user_id by email
-      const { data: nomineeUser } = await supabase
-        .from("users")
-        .select("id")
-        .eq("email", nominee.email)
-        .single();
-
-      // Notify nominee
-      await supabase.from("notifications").insert({
-        user_id: nomineeUser?.id || nominee.email,
-        type: "invitation_received",
-        title: notif.type === "invitation_received" ? "Access Request Accepted" : "Nominee Request Accepted",
-        message: notif.type === "invitation_received" 
-          ? `Your request for access to: ${requestedSections.join(", ")} was accepted by your trustee.`
-          : "You have successfully accepted the request to be a nominee.",
-        data: { 
-          action: "accepted",
-          ...(notif.type === "invitation_received" ? { requestedSections } : {})
-        },
-        created_at: new Date().toISOString(),
-        read: false,
-      });
-    } else if (action === "reject") {
-      // Fetch nominee
-      const { data: nominee, error: nomineeError } = await supabase
-        .from("nominees")
-        .select("id, email")
-        .eq("id", nomineeId)
-        .single();
-      console.log("[nominee-request-action] Nominee fetch (reject):", nominee, nomineeError);
-      if (nomineeError || !nominee) {
-        console.error("[nominee-request-action] Nominee not found (reject):", nomineeError);
-        return NextResponse.json({ error: "Nominee not found" }, { status: 404 });
-      }
-
-      if (notif.type === "nominee_request") {
-        // For nominee requests, update status to rejected
-        const { error: updateError } = await supabase
-          .from("nominees")
-          .update({ status: "rejected" })
-          .eq("id", nomineeId);
-        if (updateError) {
-          return NextResponse.json({ error: "Failed to update nominee status" }, { status: 500 });
-        }
-      }
-
-      // Look up nominee user_id by email
-      const { data: nomineeUser } = await supabase
-        .from("users")
-        .select("id")
-        .eq("email", nominee.email)
-        .single();
-
-      // Notify nominee
-      await supabase.from("notifications").insert({
-        user_id: nomineeUser?.id || nominee.email,
-        type: "invitation_received",
-        title: notif.type === "invitation_received" ? "Access Request Rejected" : "Nominee Request Rejected",
-        message: notif.type === "invitation_received"
-          ? `Your request for access to: ${requestedSections.join(", ")} was rejected by your trustee.`
-          : "Your request to be a nominee was rejected.",
-        data: { 
-          action: "rejected",
-          ...(notif.type === "invitation_received" ? { requestedSections } : {})
-        },
-        created_at: new Date().toISOString(),
-        read: false,
-      });
     }
 
-    // Mark the original notification as handled
-    await supabase.from("notifications").update({ read: true }).eq("id", notificationId);
+    // Mark notification as read/handled
+    await pb.collection("notifications").update(notificationId, { is_read: true });
+
     return NextResponse.json({ success: true });
   } catch (error) {
     console.error("[nominee-request-action] Error:", error);
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });
   }
-} 
+}

@@ -1,15 +1,15 @@
 "use client"
 
-import { useState } from "react"
+import { useState, useEffect } from "react"
+import { useRouter } from "next/navigation"
 import { NomineesHeader } from "./nominees-header"
 import { NomineeCard } from "./nominee-card"
 import { EmptyState } from "./empty-state"
 import { AddNomineeModal } from "./add-nominee-modal"
 import { EditNomineeModal } from "./edit-nominee-modal"
-import { DeleteNomineeModal } from "./delete-nominee-modal"
 import { useToast } from "@/components/ui/use-toast"
 import { getNominees, deleteNominee } from "@/app/actions/nominees"
-import { saveAs } from "file-saver"
+import { useSuccessModal } from "@/components/providers/success-modal-provider"
 
 interface Nominee {
   id: string
@@ -18,6 +18,7 @@ interface Nominee {
   relationship: string
   phone: string
   access_categories: string[]
+  access_level?: string
   profile_photo_url: string | null
   government_id_url: string | null
   status: string
@@ -29,14 +30,14 @@ interface NomineesClientProps {
 }
 
 export function NomineesClient({ initialNominees }: NomineesClientProps) {
+  const router = useRouter()
   const [nominees, setNominees] = useState<Nominee[]>(initialNominees)
   const [searchQuery, setSearchQuery] = useState("")
   const [isAddModalOpen, setIsAddModalOpen] = useState(false)
   const [isEditModalOpen, setIsEditModalOpen] = useState(false)
-  const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false)
   const [selectedNominee, setSelectedNominee] = useState<Nominee | null>(null)
-  const [isLoading, setIsLoading] = useState(false)
   const { toast } = useToast()
+  const { showSuccess, showDeleteConfirm } = useSuccessModal()
 
   const filteredNominees = nominees.filter(
     (nominee) =>
@@ -48,91 +49,66 @@ export function NomineesClient({ initialNominees }: NomineesClientProps) {
   const handleAddNominee = async () => {
     setIsAddModalOpen(false)
     await refreshNominees()
+    router.refresh()
   }
 
   const handleEditNominee = async () => {
     setIsEditModalOpen(false)
     setSelectedNominee(null)
     await refreshNominees()
+    router.refresh()
   }
 
-  const handleDeleteNominee = async () => {
-    if (!selectedNominee) return
-
-    setIsLoading(true)
-    try {
-      const result = await deleteNominee(selectedNominee.id)
-      if (result.success) {
-        toast({
-          title: "Nominee deleted",
-          description: "The nominee has been deleted successfully.",
-        })
-        await refreshNominees()
-      } else {
-        toast({
-          title: "Error",
-          description: `Failed to delete nominee: ${result.error}`,
-          variant: "destructive",
-        })
+  const confirmDeleteNominee = (nominee: Nominee) => {
+    showDeleteConfirm(`Are you sure you want to Delete ${nominee.name}?`, async () => {
+      try {
+        const result = await deleteNominee(nominee.id)
+        if (result.success) {
+          showSuccess("Nominee Deleted Successfully")
+          await refreshNominees()
+          router.refresh()
+        } else {
+          toast({ title: "Error", description: `Failed to delete nominee: ${result.error}`, variant: "destructive" })
+        }
+      } catch (error) {
+        toast({ title: "Error", description: `Failed to delete nominee: ${error}`, variant: "destructive" })
       }
-    } catch (error) {
-      toast({
-        title: "Error",
-        description: `Failed to delete nominee: ${error}`,
-        variant: "destructive",
-      })
-    } finally {
-      setIsLoading(false)
-      setIsDeleteModalOpen(false)
-      setSelectedNominee(null)
-    }
+    })
   }
 
   const refreshNominees = async () => {
     try {
       const refreshedNominees = await getNominees()
-      setNominees(refreshedNominees)
+      setNominees(refreshedNominees as any)
     } catch (error) {
-      toast({
-        title: "Error",
-        description: "Failed to refresh nominees.",
-        variant: "destructive",
-      })
+      toast({ title: "Error", description: "Failed to refresh nominees.", variant: "destructive" })
     }
   }
 
-  // CSV download logic
   const handleDownloadCSV = () => {
-    const headers = [
-      "Name",
-      "Email",
-      "Relationship",
-      "Phone",
-      "Access Categories",
-      "Government ID URL"
-    ];
-    const rows = nominees.map(nominee => [
+    const headers = ["Name", "Email", "Relationship", "Phone", "Access Categories", "Government ID URL"]
+    const rows = nominees.map((nominee) => [
       nominee.name,
       nominee.email,
       nominee.relationship,
       nominee.phone,
       nominee.access_categories.join(", "),
-      nominee.government_id_url || ""
-    ]);
+      nominee.government_id_url || "",
+    ])
     const csvContent = [
       headers.join(","),
-      ...rows.map(row => row.map(field => `"${(field || "").replace(/"/g, '""')}"`).join(","))
-    ].join("\r\n");
-    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "nominees.csv";
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-  };
+      ...rows.map((row) => row.map((field) => `"${(field || "").replace(/"/g, '""')}"`).join(",")),
+    ].join("\r\n")
+    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement("a")
+    a.href = url
+    a.download = "nominees.csv"
+    document.body.appendChild(a)
+    a.click()
+    document.body.removeChild(a)
+    URL.revokeObjectURL(url)
+  }
 
   return (
     <>
@@ -156,40 +132,29 @@ export function NomineesClient({ initialNominees }: NomineesClientProps) {
                 setSelectedNominee(nominee)
                 setIsEditModalOpen(true)
               }}
-              onDelete={() => {
-                setSelectedNominee(nominee)
-                setIsDeleteModalOpen(true)
-              }}
+              onDelete={() => confirmDeleteNominee(nominee)}
             />
           ))}
         </div>
       )}
 
-      <AddNomineeModal isOpen={isAddModalOpen} onClose={() => setIsAddModalOpen(false)} onSuccess={handleAddNominee} existingNomineeEmails={nominees.map(n => n.email.toLowerCase())} />
+      <AddNomineeModal
+        isOpen={isAddModalOpen}
+        onClose={() => setIsAddModalOpen(false)}
+        onSuccess={handleAddNominee}
+        existingNomineeEmails={nominees.map((n) => n.email.toLowerCase())}
+      />
 
       {selectedNominee && (
-        <>
-          <EditNomineeModal
-            isOpen={isEditModalOpen}
-            onClose={() => {
-              setIsEditModalOpen(false)
-              setSelectedNominee(null)
-            }}
-            nominee={selectedNominee}
-            onSuccess={handleEditNominee}
-          />
-
-          <DeleteNomineeModal
-            isOpen={isDeleteModalOpen}
-            onClose={() => {
-              setIsDeleteModalOpen(false)
-              setSelectedNominee(null)
-            }}
-            onDelete={handleDeleteNominee}
-            isLoading={isLoading}
-            nomineeName={selectedNominee.name}
-          />
-        </>
+        <EditNomineeModal
+          isOpen={isEditModalOpen}
+          onClose={() => {
+            setIsEditModalOpen(false)
+            setSelectedNominee(null)
+          }}
+          nominee={selectedNominee}
+          onSuccess={handleEditNominee}
+        />
       )}
     </>
   )

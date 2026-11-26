@@ -5,7 +5,7 @@ import { PlusCircle, RefreshCw, Download } from "lucide-react"
 import { useState } from "react"
 import { AddDepositInvestmentModal } from "./add-deposit-investment-modal"
 import { useRole } from "@/components/dashboard/role-context"
-import type { DepositInvestment } from "@/lib/supabase/database.types"
+import type { DepositInvestment } from "@/lib/pocketbase/types"
 
 interface DepositsInvestmentsHeaderProps {
   totalAmount: number
@@ -25,8 +25,11 @@ export function DepositsInvestmentsHeader({ totalAmount, count, onRefresh, depos
     setIsRefreshing(false)
   }
 
+  const handleScrollToTable = () => {
+    document.getElementById("investments-table")?.scrollIntoView({ behavior: "smooth" })
+  }
+
   const handleDownload = () => {
-    // Create CSV content
     const headers = ["Date", "Investment Name", "Investment Description", "Investment Type", "Amount"]
     const csvContent = [
       headers.join(","),
@@ -39,7 +42,6 @@ export function DepositsInvestmentsHeader({ totalAmount, count, onRefresh, depos
       ].join(","))
     ].join("\n")
 
-    // Create and trigger download
     const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" })
     const link = document.createElement("a")
     const url = URL.createObjectURL(blob)
@@ -49,6 +51,12 @@ export function DepositsInvestmentsHeader({ totalAmount, count, onRefresh, depos
     link.click()
     document.body.removeChild(link)
   }
+
+  const chevronRight = (
+    <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="ml-1">
+      <path d="m9 18 6-6-6-6" />
+    </svg>
+  )
 
   return (
     <div className="space-y-4">
@@ -78,60 +86,24 @@ export function DepositsInvestmentsHeader({ totalAmount, count, onRefresh, depos
       <div className="grid gap-4 md:grid-cols-2">
         <div className="rounded-lg border bg-card text-card-foreground shadow-sm p-6 flex items-center">
           <div className="mr-4 bg-teal-100 p-3 rounded-full">
-            <svg
-              xmlns="http://www.w3.org/2000/svg"
-              width="24"
-              height="24"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              className="text-teal-600"
-            >
+            <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-teal-600">
               <path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6" />
             </svg>
           </div>
           <div>
             <p className="text-sm font-medium text-muted-foreground">Total Amount Invested</p>
-            <h2 className="text-3xl font-bold">₹{totalAmount.toLocaleString()}</h2>
+            <h2 className="text-3xl font-bold">₹{totalAmount.toLocaleString("en-IN", { maximumFractionDigits: 2 })}</h2>
             <div className="mt-1">
-              <a href="#" className="text-sm text-blue-600 hover:underline flex items-center">
-                View Details
-                <svg
-                  xmlns="http://www.w3.org/2000/svg"
-                  width="16"
-                  height="16"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  className="ml-1"
-                >
-                  <path d="m9 18 6-6-6-6" />
-                </svg>
-              </a>
+              <button type="button" onClick={handleScrollToTable} className="text-sm text-blue-600 hover:underline flex items-center">
+                View Details {chevronRight}
+              </button>
             </div>
           </div>
         </div>
 
         <div className="rounded-lg border bg-card text-card-foreground shadow-sm p-6 flex items-center">
           <div className="mr-4 bg-green-100 p-3 rounded-full">
-            <svg
-              xmlns="http://www.w3.org/2000/svg"
-              width="24"
-              height="24"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              className="text-green-600"
-            >
+            <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-green-600">
               <path d="M20.91 8.84 8.56 2.23a1.93 1.93 0 0 0-1.81 0L3.1 4.13a2.12 2.12 0 0 0-.05 3.69l12.22 6.93a2 2 0 0 0 1.94 0L21 12.51a2.12 2.12 0 0 0-.09-3.67Z" />
               <path d="m3.09 8.84 12.35-6.61a1.93 1.93 0 0 1 1.81 0l3.65 1.9a2.12 2.12 0 0 1 .1 3.69L8.73 14.75a2 2 0 0 1-1.94 0L3 12.51a2.12 2.12 0 0 1 .09-3.67Z" />
               <line x1="12" y1="22" x2="12" y2="13" />
@@ -142,23 +114,9 @@ export function DepositsInvestmentsHeader({ totalAmount, count, onRefresh, depos
             <p className="text-sm font-medium text-muted-foreground">Number of Investments</p>
             <h2 className="text-3xl font-bold">{count.toString().padStart(2, "0")}</h2>
             <div className="mt-1">
-              <a href="#" className="text-sm text-blue-600 hover:underline flex items-center">
-                View Details
-                <svg
-                  xmlns="http://www.w3.org/2000/svg"
-                  width="16"
-                  height="16"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  className="ml-1"
-                >
-                  <path d="m9 18 6-6-6-6" />
-                </svg>
-              </a>
+              <button type="button" onClick={handleScrollToTable} className="text-sm text-blue-600 hover:underline flex items-center">
+                View Details {chevronRight}
+              </button>
             </div>
           </div>
         </div>

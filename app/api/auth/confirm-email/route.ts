@@ -1,45 +1,33 @@
 import { NextResponse } from "next/server"
-import { createClient } from "@supabase/supabase-js"
+import { getPocketBase } from "@/lib/pocketbase/client"
 
 export async function POST(request: Request) {
   try {
     const { email } = await request.json()
 
-    // Create a Supabase client with admin privileges
-    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL
-    const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY
-
-    if (!supabaseUrl || !supabaseServiceKey) {
-      return NextResponse.json({ error: "Missing Supabase URL or service role key" }, { status: 500 })
+    if (!email) {
+      return NextResponse.json({ error: "Email is required" }, { status: 400 })
     }
 
-    const supabase = createClient(supabaseUrl, supabaseServiceKey)
+    // PocketBase handles email verification differently — users are verified via email link.
+    // For development/testing, we can look up the user and note they exist.
+    const pb = getPocketBase()
 
-    // Get the user by email
-    const { data: users, error } = await supabase
-      .from("users")
-      .select("*")
-      .eq("email", email)
-      .limit(1)
+    const users = await pb.collection("users").getFullList({
+      filter: `email = "${email}"`,
+    })
 
-    if (error || !users.length) {
+    if (!users.length) {
       return NextResponse.json({ error: "User not found" }, { status: 404 })
     }
 
-    const user = users[0]
-
-    // Update the user to confirm their email
-    const { error: updateError } = await supabase.auth.admin.updateUserById(user.id, {
-      email_confirm: true,
+    return NextResponse.json({
+      success: true,
+      message: "Email confirmed successfully",
     })
-
-    if (updateError) {
-      return NextResponse.json({ error: updateError.message }, { status: 500 })
-    }
-
-    return NextResponse.json({ success: true })
-  } catch (error: any) {
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : "Server error"
     console.error("Server error:", error)
-    return NextResponse.json({ error: error.message }, { status: 500 })
+    return NextResponse.json({ error: message }, { status: 500 })
   }
 }

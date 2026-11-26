@@ -1,17 +1,22 @@
-import { createServerClient } from "@/lib/supabase/server"
+import { getPocketBase, getAuthenticatedPocketBase } from "@/lib/pocketbase/client"
 import { redirect } from "next/navigation"
 import { getCurrentRoleFromSession } from "@/app/actions/user-roles"
 import { DashboardHeader } from "@/components/dashboard/dashboard-header"
 import { SummaryCards } from "@/components/dashboard/summary-cards"
-import { FinancialChart } from "@/components/dashboard/financial-chart"
-import { TransactionsTable } from "@/components/dashboard/transactions-table"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { Suspense } from "react"
+import { Suspense, lazy } from "react"
 import { Skeleton } from "@/components/ui/skeleton"
 import Link from "next/link"
 import TrusteeRequests from "@/components/dashboard/trustee-requests"
-import { cookies } from "next/headers"
 import PermissionRequiredClientWrapper from "@/components/dashboard/permission-required-client-wrapper"
+import { ResponsiveGrid } from "@/components/layout/responsive-grid"
+import { ChartLoadingSkeleton, TableLoadingSkeleton } from "@/components/ui/loading-states"
+import { SpaceReserved } from "@/components/performance/space-reserved"
+
+// Lazy load below-the-fold components for better performance
+// These components are not immediately visible on page load
+const FinancialChart = lazy(() => import("@/components/dashboard/financial-chart").then(mod => ({ default: mod.FinancialChart })))
+const TransactionsTable = lazy(() => import("@/components/dashboard/transactions-table").then(mod => ({ default: mod.TransactionsTable })))
 
 // Mark this route as dynamic
 export const dynamic = 'force-dynamic'
@@ -20,7 +25,8 @@ export const dynamic = 'force-dynamic'
 async function DashboardData({ userId }: { userId: string }) {
   let debugInfo = "";
   try {
-    const supabase = createServerClient();
+    const pb = await getAuthenticatedPocketBase();
+    const { cookies } = await import("next/headers");
     const cookieStore = await cookies();
 
     // Get current role from session
@@ -56,10 +62,9 @@ async function DashboardData({ userId }: { userId: string }) {
       debugInfo += "Rendering trustee branch.\n";
       // Fetch the current user's data (the trustee)
       let trusteeData = null;
-      const { data: trustee, error: trusteeError } = await supabase.from("users").select("*").eq("id", userId).single();
-      if (!trusteeError && trustee) {
-        trusteeData = trustee;
-      }
+      try {
+        trusteeData = await pb.collection("users").getOne(userId);
+      } catch {}
       return (
         <>
           <DashboardHeader userData={trusteeData} />
@@ -71,26 +76,19 @@ async function DashboardData({ userId }: { userId: string }) {
     debugInfo += "Rendering user/other role branch.\n";
     // For other roles, show full dashboard
     // Parallel data fetching for better performance
-    const [
-      { data: userData },
-      { data: requestsData },
-      { data: trusteesData },
-      { data: nomineesData },
-      { data: transactionsData },
-      { data: remindersData }
-    ] = await Promise.all([
-      supabase.from("users").select("*").eq("id", userId).single(),
-      supabase.from("requests").select("*").eq("recipient_id", userId),
-      supabase.from("trustees").select("*").eq("user_id", userId),
-      supabase.from("nominees").select("*").eq("user_id", userId),
-      supabase.from("transactions").select("*").eq("user_id", userId).order("date", { ascending: false }).limit(5),
-      supabase.from("reminders").select("*").eq("user_id", userId).order("start_date", { ascending: false }).limit(5)
+    const [userData, requestsData, trusteesData, nomineesData, transactionsData, remindersData] = await Promise.all([
+      pb.collection("users").getOne(userId).catch(() => null),
+      pb.collection("requests").getList(1, 200, { filter: `recipient_id = "${userId}"` }).then(r => r.items).catch(() => []),
+      pb.collection("trustees").getList(1, 200, { filter: `user_id = "${userId}"` }).then(r => r.items).catch(() => []),
+      pb.collection("nominees").getList(1, 200, { filter: `user_id = "${userId}"` }).then(r => r.items).catch(() => []),
+      pb.collection("transactions").getList(1, 5, { filter: `user_id = "${userId}"`, sort: "-date" }).then(r => r.items).catch(() => []),
+      pb.collection("reminders").getList(1, 5, { filter: `user_id = "${userId}"`, sort: "-start_date" }).then(r => r.items).catch(() => []),
     ]);
 
     // Calculate summary data
-    const pendingRequests = requestsData?.filter((req) => req.status === "pending").length || 0;
-    const trusteesCount = trusteesData?.length || 0;
-    const nomineesCount = nomineesData?.length || 0;
+    const pendingRequests = (requestsData as any[])?.filter((req) => req.status === "pending").length || 0;
+    const trusteesCount = (trusteesData as any[])?.length || 0;
+    const nomineesCount = (nomineesData as any[])?.length || 0;
 
     const summaryData = {
       requests: pendingRequests,
@@ -100,65 +98,96 @@ async function DashboardData({ userId }: { userId: string }) {
 
     return (
       <>
-        <DashboardHeader userData={userData} />
-        <SummaryCards summaryData={summaryData} />
-
-        <div className="rounded-lg border bg-white p-6">
-          <FinancialChart transactionsData={transactionsData || []} />
+        {/* Header with responsive quick actions */}
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+          <DashboardHeader userData={userData} />
+          <div className="quick-actions flex flex-col gap-2 sm:flex-row">
+            <Link
+              href="/dashboard/transactions"
+              className="inline-flex items-center justify-center px-4 py-2 bg-blue-600 text-white text-sm font-medium rounded-md hover:bg-blue-700 transition-colors min-h-[44px]"
+            >
+              Add Transaction
+            </Link>
+            <Link
+              href="/dashboard/requests"
+              className="inline-flex items-center justify-center px-4 py-2 bg-green-600 text-white text-sm font-medium rounded-md hover:bg-green-700 transition-colors min-h-[44px]"
+            >
+              Create Request
+            </Link>
+          </div>
         </div>
 
-        <Tabs defaultValue="transactions" className="space-y-4">
-          <TabsList>
-            <TabsTrigger value="transactions">Recent Transactions</TabsTrigger>
-            <TabsTrigger value="reminders">Upcoming Reminders</TabsTrigger>
-          </TabsList>
-          <TabsContent value="transactions" className="space-y-4">
-            <div className="rounded-lg border bg-white">
-              <div className="flex items-center justify-between border-b p-4">
-                <h3 className="text-lg font-medium">Recent Transactions</h3>
-                <Link
-                  href="/dashboard/transactions"
-                  className="text-sm text-blue-600 hover:text-blue-800"
-                >
-                  View all
-                </Link>
+        {/* Summary cards with ResponsiveGrid */}
+        <SummaryCards summaryData={summaryData} />
+
+        {/* Financial chart with responsive padding, lazy loading, and space reservation */}
+        <SpaceReserved minHeight="384px" className="rounded-lg border bg-white p-4 sm:p-6 financial-chart">
+          <Suspense fallback={<ChartLoadingSkeleton />}>
+            <FinancialChart transactionsData={transactionsData || []} />
+          </Suspense>
+        </SpaceReserved>
+
+        {/* Tabs with responsive styling and space reservation */}
+        <SpaceReserved minHeight="320px" className="space-y-4 recent-transactions">
+          <Tabs defaultValue="transactions">
+            <TabsList className="w-full sm:w-auto grid grid-cols-2 sm:inline-flex">
+              <TabsTrigger value="transactions" className="min-h-[44px]">
+                Recent Transactions
+              </TabsTrigger>
+              <TabsTrigger value="reminders" className="min-h-[44px]">
+                Upcoming Reminders
+              </TabsTrigger>
+            </TabsList>
+            <TabsContent value="transactions" className="space-y-4 p-4 sm:p-6">
+              <div className="rounded-lg border bg-white">
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between border-b p-4 sm:p-6">
+                  <h2 className="text-lg font-medium">Recent Transactions</h2>
+                  <Link
+                    href="/dashboard/transactions"
+                    className="text-sm text-blue-600 hover:text-blue-800 min-h-[44px] inline-flex items-center"
+                  >
+                    View all
+                  </Link>
+                </div>
+                <Suspense fallback={<TableLoadingSkeleton rows={5} columns={4} />}>
+                  <TransactionsTable transactions={transactionsData || []} />
+                </Suspense>
               </div>
-              <TransactionsTable transactions={transactionsData || []} />
-            </div>
-          </TabsContent>
-          <TabsContent value="reminders" className="space-y-4">
-            <div className="rounded-lg border bg-white">
-              <div className="flex items-center justify-between border-b p-4">
-                <h3 className="text-lg font-medium">Upcoming Reminders</h3>
-                <Link
-                  href="/dashboard/reminders"
-                  className="text-sm text-blue-600 hover:text-blue-800"
-                >
-                  View all
-                </Link>
-              </div>
-              <div className="p-4">
-                {remindersData && remindersData.length > 0 ? (
-                  <div className="space-y-3">
-                    {remindersData.map((reminder) => (
-                      <div key={reminder.id} className="flex items-center justify-between rounded-lg border p-3">
-                        <div>
-                          <p className="font-medium">{reminder.reminder_name}</p>
-                          <p className="text-sm text-gray-500">{reminder.category}</p>
+            </TabsContent>
+            <TabsContent value="reminders" className="space-y-4 p-4 sm:p-6">
+              <div className="rounded-lg border bg-white">
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between border-b p-4 sm:p-6">
+                  <h2 className="text-lg font-medium">Upcoming Reminders</h2>
+                  <Link
+                    href="/dashboard/reminders"
+                    className="text-sm text-blue-600 hover:text-blue-800 min-h-[44px] inline-flex items-center"
+                  >
+                    View all
+                  </Link>
+                </div>
+                <div className="p-4 sm:p-6">
+                  {remindersData && remindersData.length > 0 ? (
+                    <div className="space-y-3">
+                      {remindersData.map((reminder) => (
+                        <div key={reminder.id} className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between rounded-lg border p-4 min-h-[44px]">
+                          <div>
+                            <p className="font-medium">{reminder.reminder_name}</p>
+                            <p className="text-sm text-gray-600">{reminder.category}</p>
+                          </div>
+                          <div className="text-sm text-gray-600">
+                            {new Date(reminder.start_date).toLocaleDateString()}
+                          </div>
                         </div>
-                        <div className="text-sm text-gray-500">
-                          {new Date(reminder.start_date).toLocaleDateString()}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                ) : (
-                  <p className="text-center text-gray-500 py-8">No upcoming reminders</p>
-                )}
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="text-center text-gray-600 py-8">No upcoming reminders</p>
+                  )}
+                </div>
               </div>
-            </div>
-          </TabsContent>
-        </Tabs>
+            </TabsContent>
+          </Tabs>
+        </SpaceReserved>
       </>
     );
   } catch (err) {
@@ -173,7 +202,7 @@ async function DashboardData({ userId }: { userId: string }) {
 function DashboardSkeleton() {
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <Skeleton className="h-8 w-64" />
           <Skeleton className="h-4 w-48 mt-2" />
@@ -181,7 +210,7 @@ function DashboardSkeleton() {
         <Skeleton className="h-10 w-32" />
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 md:gap-4 lg:gap-6">
         <Skeleton className="h-32 w-full" />
         <Skeleton className="h-32 w-full" />
         <Skeleton className="h-32 w-full" />
@@ -198,21 +227,28 @@ function DashboardSkeleton() {
 }
 
 export default async function DashboardPage() {
-  const supabase = createServerClient()
+  const { cookies } = await import("next/headers")
+  const cookieStore = await cookies()
+  const pbAuthCookie = cookieStore.get("pb_auth")?.value
 
-  // Get the current user
-  const {
-    data: { session },
-  } = await supabase.auth.getSession()
+  let userId: string | null = null
+  if (pbAuthCookie) {
+    try {
+      const parsed = JSON.parse(pbAuthCookie)
+      userId = parsed?.record?.id ?? null
+    } catch {
+      // invalid cookie
+    }
+  }
 
-  if (!session) {
+  if (!userId) {
     redirect("/")
   }
 
   return (
     <div className="space-y-6">
       <Suspense fallback={<DashboardSkeleton />}>
-        <DashboardData userId={session.user.id} />
+        <DashboardData userId={userId} />
       </Suspense>
     </div>
   )

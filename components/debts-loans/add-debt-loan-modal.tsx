@@ -2,21 +2,20 @@
 
 import type React from "react"
 
-import { useState } from "react"
-import { createClient } from "@/lib/supabase/client"
+import { useState, useEffect } from "react"
+import { createDebtLoan } from "@/app/actions/debts-loans"
+import { getUserContacts } from "@/app/actions/contacts"
+import type { Contact } from "@/app/actions/contacts"
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { Calendar } from "@/components/ui/calendar"
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
-import { format } from "date-fns"
-import { CalendarIcon, Upload, X } from "lucide-react"
-import { cn } from "@/lib/utils"
+import { Upload, X } from "lucide-react"
 import { toast } from "@/components/ui/use-toast"
-import { useRouter } from "next/navigation"
+import { calculateInterestAmount, type InterestCycle } from "@/lib/interest-calculator"
+import { ContactAutocomplete } from "@/components/ui/contact-autocomplete"
 
 interface AddDebtLoanModalProps {
   isOpen: boolean
@@ -25,14 +24,75 @@ interface AddDebtLoanModalProps {
   defaultType?: "Given" | "Received"
 }
 
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+
 export function AddDebtLoanModal({ isOpen, onClose, onSuccess, defaultType = "Given" }: AddDebtLoanModalProps) {
-  const router = useRouter()
   const [loading, setLoading] = useState(false)
   const [transactionType, setTransactionType] = useState<"Given" | "Received">(defaultType)
-  const [startDate, setStartDate] = useState<Date>(new Date())
-  const [dueDate, setDueDate] = useState<Date | undefined>(undefined)
+  const [startDate, setStartDate] = useState<string>(new Date().toISOString().split('T')[0])
+  const [dueDate, setDueDate] = useState<string>('')
   const [fileName, setFileName] = useState("")
   const [selectedFile, setSelectedFile] = useState<File | null>(null)
+
+  // New fields
+  const [personEmail, setPersonEmail] = useState("")
+  const [emailError, setEmailError] = useState("")
+  const [interestRate, setInterestRate] = useState("")
+  const [interestCycle, setInterestCycle] = useState<InterestCycle | "">("")
+  const [amount, setAmount] = useState("")
+
+  // Computed interest amount (real-time)
+  const [interestAmount, setInterestAmount] = useState<number | null>(null)
+  const [personName, setPersonName] = useState("")
+  const [contacts, setContacts] = useState<Contact[]>([])
+
+  // Load contacts once when modal opens
+  useEffect(() => {
+    if (isOpen) {
+      getUserContacts().then((res) => {
+        if (res.success) setContacts(res.contacts)
+      })
+    }
+  }, [isOpen])
+
+  useEffect(() => {
+    const rate = parseFloat(interestRate)
+    const principal = parseFloat(amount)
+
+    if (
+      interestCycle &&
+      !isNaN(rate) &&
+      rate >= 0 &&
+      rate <= 100 &&
+      !isNaN(principal) &&
+      principal > 0
+    ) {
+      const startDateObj = new Date(startDate + 'T00:00:00')
+      const calculated = calculateInterestAmount(principal, rate, interestCycle as InterestCycle, startDateObj)
+      setInterestAmount(calculated)
+    } else {
+      setInterestAmount(null)
+    }
+  }, [interestRate, interestCycle, startDate, amount])
+
+  const validateEmail = (value: string): boolean => {
+    if (!value) {
+      setEmailError("Person Email is required.")
+      return false
+    }
+    if (!EMAIL_REGEX.test(value)) {
+      setEmailError("Please enter a valid email address.")
+      return false
+    }
+    setEmailError("")
+    return true
+  }
+
+  const handleEmailChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const value = e.target.value
+    setPersonEmail(value)
+    if (emailError) validateEmail(value)
+  }
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files.length > 0) {
@@ -44,74 +104,37 @@ export function AddDebtLoanModal({ isOpen, onClose, onSuccess, defaultType = "Gi
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault()
+
+    // Validate email before submitting
+    if (!validateEmail(personEmail)) {
+      return
+    }
+
     setLoading(true)
 
     try {
       const formData = new FormData(e.currentTarget)
-      const supabase = createClient()
+      // Inject values not captured by native form fields
+      formData.set("transaction_type", transactionType)
+      formData.set("start_date", startDate)
+      if (dueDate) formData.set("due_date", dueDate)
+      if (selectedFile) formData.set("attachment", selectedFile)
 
-      // Get the current user
-      const {
-        data: { user },
-      } = await supabase.auth.getUser()
-
-      if (!user) {
-        throw new Error("User not authenticated")
+      // New fields
+      formData.set("person_email", personEmail)
+      if (interestRate !== "") {
+        formData.set("interest_rate", interestRate)
+      }
+      if (interestCycle) {
+        formData.set("interest_cycle", interestCycle)
       }
 
-      let attachmentUrl = ""
+      const result = await createDebtLoan(formData)
 
-      // Upload file if selected
-      if (selectedFile) {
-        // Generate a unique file path
-        const fileExt = selectedFile.name.split(".").pop()
-        const fileName = `${Date.now()}.${fileExt}`
-        const filePath = `${user.id}/${fileName}`
+      if (!result.success) throw new Error(result.error ?? "Failed to add entry")
 
-        // Upload the file
-        const { error: uploadError } = await supabase.storage
-          .from("debts-loans-documents")
-          .upload(filePath, selectedFile)
-
-        if (uploadError) {
-          throw new Error(`Error uploading file: ${uploadError.message}`)
-        }
-
-        // Get the public URL
-        const { data: urlData } = supabase.storage.from("debts-loans-documents").getPublicUrl(filePath)
-        attachmentUrl = urlData.publicUrl
-      }
-
-      // Add the debt/loan record
-      const { error } = await supabase.from("debts_loans").insert({
-        user_id: user.id,
-        person: formData.get("person") as string,
-        amount: Number.parseFloat(formData.get("amount") as string),
-        interest: formData.get("interest") ? Number.parseFloat(formData.get("interest") as string) : null,
-        amount_due: formData.get("amount_due") ? Number.parseFloat(formData.get("amount_due") as string) : null,
-        start_date: startDate.toISOString(),
-        due_date: dueDate ? dueDate.toISOString() : null,
-        payment_mode: (formData.get("payment_mode") as string) || null,
-        security: (formData.get("security") as string) || null,
-        purpose: (formData.get("purpose") as string) || null,
-        attachment_url: attachmentUrl || null,
-        status: (formData.get("status") as string) || "Active",
-        transaction_type: transactionType,
-        created_at: new Date().toISOString(),
-        updated_at: new Date().toISOString(),
-      })
-
-      if (error) throw new Error(`Error adding debt/loan: ${error.message}`)
-
-      toast({
-        title: "Success",
-        description: "Debt/loan entry added successfully.",
-      })
-
-      // Instead of router.refresh(), call onSuccess if provided
-      if (typeof onSuccess === "function") {
-        await onSuccess()
-      }
+      toast({ title: "Success", description: "Debt/loan entry added successfully." })
+      if (typeof onSuccess === "function") onSuccess()
       onClose()
     } catch (error: any) {
       console.error("Error adding debt/loan:", error)
@@ -157,70 +180,131 @@ export function AddDebtLoanModal({ isOpen, onClose, onSuccess, defaultType = "Gi
             </div>
             <div className="space-y-2">
               <Label htmlFor="person">Person</Label>
-              <Input id="person" name="person" placeholder="Enter person name" required />
+              <Input
+                id="person"
+                name="person"
+                placeholder="Enter person name"
+                required
+                value={personName}
+                onChange={(e) => setPersonName(e.target.value)}
+              />
             </div>
+          </div>
+
+          {/* Person Email */}
+          <div className="space-y-2">
+            <Label htmlFor="person_email">
+              Person Email <span className="text-red-500">*</span>
+            </Label>
+            <ContactAutocomplete
+              id="person_email"
+              name="person_email"
+              contacts={contacts}
+              value={personEmail}
+              onChange={setPersonEmail}
+              onSelectContact={(c) => { if (c.name) setPersonName(c.name) }}
+              placeholder="Enter person's email address"
+              cacheKey="debt_loan"
+              required
+            />
+            {emailError && (
+              <p id="person_email_error" className="text-sm text-red-500" role="alert">
+                {emailError}
+              </p>
+            )}
           </div>
 
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="space-y-2">
               <Label htmlFor="amount">Amount</Label>
-              <Input id="amount" name="amount" type="number" placeholder="Enter amount" required />
+              <Input
+                id="amount"
+                name="amount"
+                type="number"
+                placeholder="Enter amount"
+                required
+                value={amount}
+                onChange={(e) => setAmount(e.target.value)}
+              />
             </div>
-            <div className="space-y-2">
-              <Label htmlFor="interest">Interest</Label>
-              <Input id="interest" name="interest" type="number" placeholder="Enter interest amount" />
-            </div>
-          </div>
-
-          <div className="grid gap-4 sm:grid-cols-2">
             <div className="space-y-2">
               <Label htmlFor="amount_due">Amount Due</Label>
               <Input id="amount_due" name="amount_due" type="number" placeholder="Enter amount due" />
             </div>
+          </div>
+
+          {/* Interest fields */}
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="space-y-2">
+              <Label htmlFor="interest_rate">Interest %</Label>
+              <Input
+                id="interest_rate"
+                name="interest_rate"
+                type="number"
+                placeholder="e.g. 12.5"
+                min={0}
+                max={100}
+                step="any"
+                value={interestRate}
+                onChange={(e) => setInterestRate(e.target.value)}
+              />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="interest_cycle">Interest Cycle</Label>
+              <Select
+                value={interestCycle}
+                onValueChange={(value) => setInterestCycle(value as InterestCycle | "")}
+              >
+                <SelectTrigger id="interest_cycle">
+                  <SelectValue placeholder="Select cycle" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="weekly">Weekly</SelectItem>
+                  <SelectItem value="monthly">Monthly</SelectItem>
+                  <SelectItem value="yearly">Yearly</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+
+          {/* Read-only Interest Amount display */}
+          {interestAmount !== null && (
+            <div className="space-y-2">
+              <Label htmlFor="interest_amount_display">Interest Amount</Label>
+              <Input
+                id="interest_amount_display"
+                type="text"
+                readOnly
+                value={interestAmount.toFixed(2)}
+                className="bg-muted cursor-default"
+                aria-label="Calculated interest amount (read-only)"
+              />
+            </div>
+          )}
+
+          <div className="grid gap-4 sm:grid-cols-2">
             <div className="space-y-2">
               <Label htmlFor="start_date">Start Date</Label>
-              <Popover>
-                <PopoverTrigger asChild>
-                  <Button
-                    id="start_date"
-                    variant={"outline"}
-                    className={cn("w-full justify-start text-left font-normal")}
-                  >
-                    <CalendarIcon className="mr-2 h-4 w-4" />
-                    {startDate ? format(startDate, "PPP") : <span>Pick a date</span>}
-                  </Button>
-                </PopoverTrigger>
-                <PopoverContent className="w-auto p-0">
-                  <Calendar
-                    mode="single"
-                    selected={startDate}
-                    onSelect={(date) => date && setStartDate(date)}
-                    initialFocus
-                  />
-                </PopoverContent>
-              </Popover>
+              <Input
+                id="start_date"
+                type="date"
+                value={startDate}
+                onChange={(e) => setStartDate(e.target.value)}
+              />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="due_date">Due Date</Label>
+              <Input
+                id="due_date"
+                type="date"
+                value={dueDate}
+                onChange={(e) => setDueDate(e.target.value)}
+                min={startDate}
+              />
             </div>
           </div>
 
           <div className="grid gap-4 sm:grid-cols-2">
-            <div className="space-y-2">
-              <Label htmlFor="due_date">Due Date</Label>
-              <Popover>
-                <PopoverTrigger asChild>
-                  <Button
-                    id="due_date"
-                    variant={"outline"}
-                    className={cn("w-full justify-start text-left font-normal")}
-                  >
-                    <CalendarIcon className="mr-2 h-4 w-4" />
-                    {dueDate ? format(dueDate, "PPP") : <span>Pick a date</span>}
-                  </Button>
-                </PopoverTrigger>
-                <PopoverContent className="w-auto p-0">
-                  <Calendar mode="single" selected={dueDate} onSelect={setDueDate} initialFocus />
-                </PopoverContent>
-              </Popover>
-            </div>
             <div className="space-y-2">
               <Label htmlFor="status">Status</Label>
               <Select defaultValue="Active" name="status">
@@ -234,9 +318,6 @@ export function AddDebtLoanModal({ isOpen, onClose, onSuccess, defaultType = "Gi
                 </SelectContent>
               </Select>
             </div>
-          </div>
-
-          <div className="grid gap-4 sm:grid-cols-2">
             <div className="space-y-2">
               <Label htmlFor="payment_mode">Payment Mode</Label>
               <Select defaultValue="Online" name="payment_mode">
@@ -253,10 +334,11 @@ export function AddDebtLoanModal({ isOpen, onClose, onSuccess, defaultType = "Gi
                 </SelectContent>
               </Select>
             </div>
-            <div className="space-y-2">
-              <Label htmlFor="security">Security</Label>
-              <Input id="security" name="security" placeholder="Enter security details" />
-            </div>
+          </div>
+
+          <div className="space-y-2">
+            <Label htmlFor="security">Security</Label>
+            <Input id="security" name="security" placeholder="Enter security details" />
           </div>
 
           <div className="space-y-2">

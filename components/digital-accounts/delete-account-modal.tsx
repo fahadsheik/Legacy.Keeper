@@ -12,7 +12,7 @@ import {
 import { Button } from "@/components/ui/button"
 import { deleteDigitalAccount } from "@/app/actions/digital-accounts"
 import { useToast } from "@/components/ui/use-toast"
-import type { DigitalAccount } from "@/lib/supabase/database.types"
+import type { DigitalAccount } from "@/lib/pocketbase/types"
 import { AlertTriangle } from "lucide-react"
 
 interface DeleteAccountModalProps {

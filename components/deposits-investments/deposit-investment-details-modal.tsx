@@ -1,11 +1,12 @@
 "use client"
 
+import { useState } from "react"
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
-import type { DepositInvestment } from "@/lib/supabase/database.types"
+import { FileText } from "lucide-react"
+import type { DepositInvestment } from "@/lib/pocketbase/types"
 import { format } from "date-fns"
-import { Badge } from "@/components/ui/badge"
-import { useState } from "react"
+import { FileViewerModal } from "@/components/file-viewer-modal"
 
 interface DepositInvestmentDetailsModalProps {
   isOpen: boolean
@@ -18,93 +19,85 @@ export function DepositInvestmentDetailsModal({
   onClose,
   depositInvestment,
 }: DepositInvestmentDetailsModalProps) {
-  const [showFileViewer, setShowFileViewer] = useState(false)
+  const [viewerUrl, setViewerUrl] = useState<string | null>(null)
 
   const formatDate = (dateString: string | null) => {
     if (!dateString) return "N/A"
-    try {
-      return format(new Date(dateString), "PPP")
-    } catch (error) {
-      return "Invalid date"
-    }
-  }
-
-  const getStatusColor = (status: string) => {
-    switch (status) {
-      case "Active":
-        return "bg-green-100 text-green-800"
-      case "Matured":
-        return "bg-blue-100 text-blue-800"
-      case "Withdrawn":
-        return "bg-orange-100 text-orange-800"
-      default:
-        return "bg-gray-100 text-gray-800"
-    }
+    try { return format(new Date(dateString), "PPP") } catch { return "Invalid date" }
   }
 
   return (
-    <Dialog open={isOpen} onOpenChange={onClose}>
-      <DialogContent className="sm:max-w-[800px] max-h-[90vh] overflow-y-auto">
-        <DialogHeader>
-          <DialogTitle>Investment or Deposit Details</DialogTitle>
-        </DialogHeader>
-        <div className="space-y-6">
-          <div className="flex justify-between items-start">
+    <>
+      <Dialog open={isOpen} onOpenChange={onClose}>
+        <DialogContent className="sm:max-w-[800px] max-h-[90vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>Investment or Deposit Details</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-6">
             <div>
               <h3 className="text-xl font-bold">{depositInvestment.name}</h3>
               <p className="text-muted-foreground">{depositInvestment.investment_type}</p>
             </div>
-          </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div className="space-y-1">
-              <p className="text-sm font-medium text-muted-foreground">Amount</p>
-              <p className="text-lg font-semibold">₹{(depositInvestment.amount * 1000).toLocaleString()}</p>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div className="space-y-1">
-              <p className="text-sm font-medium text-muted-foreground">Investment Date</p>
-              <p>{formatDate(depositInvestment.date)}</p>
-            </div>
-          </div>
-
-          {depositInvestment.paid_to && (
-            <div className="space-y-1">
-              <p className="text-sm font-medium text-muted-foreground">Paid To</p>
-              <p>{depositInvestment.paid_to}</p>
-            </div>
-          )}
-
-          {depositInvestment.description && (
-            <div className="space-y-1">
-              <p className="text-sm font-medium text-muted-foreground">Description</p>
-              <p className="whitespace-pre-wrap">{depositInvestment.description}</p>
-            </div>
-          )}
-
-          {depositInvestment.attachment_url && (
-            <div className="space-y-4">
-              <div className="flex items-center justify-between">
-                <p className="text-sm font-medium text-muted-foreground">Attachment</p>
-                <a
-                  href={depositInvestment.attachment_url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-blue-600 hover:underline text-xs"
-                >
-                  View Attachment
-                </a>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="space-y-1">
+                <p className="text-sm font-medium text-muted-foreground">Amount</p>
+                <p className="text-lg font-semibold">
+                  ₹{Number(depositInvestment.amount).toLocaleString("en-IN")}
+                </p>
+              </div>
+              <div className="space-y-1">
+                <p className="text-sm font-medium text-muted-foreground">Investment Date</p>
+                <p>{formatDate(depositInvestment.date)}</p>
               </div>
             </div>
-          )}
 
-          <div className="pt-4 flex justify-end">
-            <Button onClick={onClose}>Close</Button>
+            {depositInvestment.paid_to && (
+              <div className="space-y-1">
+                <p className="text-sm font-medium text-muted-foreground">Paid To</p>
+                <p>{depositInvestment.paid_to}</p>
+              </div>
+            )}
+
+            {depositInvestment.description && (
+              <div className="space-y-1">
+                <p className="text-sm font-medium text-muted-foreground">Description</p>
+                <p className="whitespace-pre-wrap">{depositInvestment.description}</p>
+              </div>
+            )}
+
+            <div className="space-y-1">
+              <p className="text-sm font-medium text-muted-foreground">Attachment</p>
+              {depositInvestment.attachment_url ? (
+                <div className="flex items-center justify-between rounded-md border p-3">
+                  <div className="flex items-center gap-2">
+                    <FileText className="h-4 w-4 text-blue-500" />
+                    <span className="text-sm">Attachment</span>
+                  </div>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="text-blue-600"
+                    onClick={() => setViewerUrl(depositInvestment.attachment_url!)}
+                  >
+                    View
+                  </Button>
+                </div>
+              ) : (
+                <p className="rounded-md bg-gray-50 p-3 text-sm text-gray-400">No attachment</p>
+              )}
+            </div>
+
+            <div className="pt-4 flex justify-end">
+              <Button onClick={onClose}>Close</Button>
+            </div>
           </div>
-        </div>
-      </DialogContent>
-    </Dialog>
+        </DialogContent>
+      </Dialog>
+
+      {viewerUrl && (
+        <FileViewerModal url={viewerUrl} title="Attachment" onClose={() => setViewerUrl(null)} />
+      )}
+    </>
   )
 }

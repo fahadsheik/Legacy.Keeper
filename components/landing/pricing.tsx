@@ -1,7 +1,7 @@
 "use client"
 
 import { Button } from "@/components/ui/button"
-
+import { ResponsiveGrid } from "@/components/layout/responsive-grid"
 import { useState } from "react"
 
 export function Pricing() {
@@ -23,22 +23,22 @@ export function Pricing() {
         </div>
 
         {/* Pricing Cards */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-0 border-t border-l border-r rounded-lg overflow-hidden">
+        <ResponsiveGrid cols={{ mobile: 1, tablet: 2, desktop: 3 }} gap="md" className="border-t border-l border-r rounded-lg overflow-hidden">
           {/* Free Trial */}
           <div 
-            className={`border-r border-b p-8 bg-white cursor-pointer ${selectedPlan === "free" ? "border-2 border-green-500 rounded-lg" : ""}`}
+            className={`border-r border-b p-6 sm:p-8 bg-white cursor-pointer ${selectedPlan === "free" ? "border-2 border-green-500 rounded-lg" : ""}`}
             onClick={() => setSelectedPlan("free")}>
 
             <div className="flex flex-col h-full">
               <div className="mb-8">
                 <div className="flex items-center mb-4">
-                  <h3 className="text-2xl font-bold">Free Trial</h3>
+                  <h3 className="text-xl sm:text-2xl font-bold">Free Trial</h3>
                   <span className="ml-3 bg-blue-100 text-blue-800 text-xs font-medium px-3 py-1 rounded-full">
                     15 Days
                   </span>
                 </div>
                 <div className="mb-6">
-                  <span className="text-5xl font-bold">₹0</span>
+                  <span className="text-4xl sm:text-5xl font-bold">₹0</span>
                 </div>
                 <div className="mb-6">
                   <h4 className="font-semibold mb-4">Highlights</h4>
@@ -52,22 +52,22 @@ export function Pricing() {
                 </div>
               </div>
               <div className="mt-auto">
-                <Button className="w-full bg-blue-900 hover:bg-blue-800">Get Started</Button>
+                <Button className="w-full bg-blue-900 hover:bg-blue-800 min-h-[44px]">Get Started</Button>
               </div>
             </div>
           </div>
 
           {/* Basic */}
           <div 
-            className={`border-r border-b p-8 bg-white cursor-pointer ${selectedPlan === "basic" ? "border-2 border-green-500 rounded-lg" : ""}`}
+            className={`border-r border-b p-6 sm:p-8 bg-white cursor-pointer ${selectedPlan === "basic" ? "border-2 border-green-500 rounded-lg" : ""}`}
             onClick={() => setSelectedPlan("basic")}>
 
             <div className="flex flex-col h-full">
               <div className="mb-8">
-                <h3 className="text-2xl font-bold text-green-700 mb-4">Basic</h3>
+                <h3 className="text-xl sm:text-2xl font-bold text-green-700 mb-4">Basic</h3>
                 <div className="mb-2">
-                  <span className="text-5xl font-bold">₹600</span>
-                  <span className="text-lg text-gray-500 line-through ml-2">₹1200</span>
+                  <span className="text-4xl sm:text-5xl font-bold">₹600</span>
+                  <span className="text-base sm:text-lg text-gray-500 line-through ml-2">₹1200</span>
                 </div>
                 <div className="text-gray-600 mb-6">Annual</div>
                 <div className="mb-6">
@@ -82,24 +82,24 @@ export function Pricing() {
                 </div>
               </div>
               <div className="mt-auto">
-                <Button className="w-full bg-blue-900 hover:bg-blue-800">Get Started</Button>
+                <Button className="w-full bg-blue-900 hover:bg-blue-800 min-h-[44px]">Get Started</Button>
               </div>
             </div>
           </div>
 
           {/* Premium */}
           <div 
-            className={`border-b p-8 bg-white relative cursor-pointer ${selectedPlan === "premium" ? "border-2 border-green-500 rounded-lg" : ""}`}
+            className={`border-b p-6 sm:p-8 bg-white relative cursor-pointer ${selectedPlan === "premium" ? "border-2 border-green-500 rounded-lg" : ""}`}
             onClick={() => setSelectedPlan("premium")}>
             <div className="absolute top-0 right-0">
               <div className="bg-green-500 text-white px-4 py-1 text-sm font-medium">Popular</div>
             </div>
             <div className="flex flex-col h-full">
               <div className="mb-8">
-                <h3 className="text-2xl font-bold text-yellow-600 mb-4">Premium</h3>
+                <h3 className="text-xl sm:text-2xl font-bold text-yellow-600 mb-4">Premium</h3>
                 <div className="mb-2">
-                  <span className="text-5xl font-bold">₹1500</span>
-                  <span className="text-lg text-gray-500 line-through ml-2">₹3000</span>
+                  <span className="text-4xl sm:text-5xl font-bold">₹1500</span>
+                  <span className="text-base sm:text-lg text-gray-500 line-through ml-2">₹3000</span>
                 </div>
                 <div className="text-gray-600 mb-6">Annual</div>
                 <div className="mb-6">
@@ -114,11 +114,11 @@ export function Pricing() {
                 </div>
               </div>
               <div className="mt-auto">
-                <Button className="w-full bg-blue-900 hover:bg-blue-800">Get Started</Button>
+                <Button className="w-full bg-blue-900 hover:bg-blue-800 min-h-[44px]">Get Started</Button>
               </div>
             </div>
           </div>
-        </div>
+        </ResponsiveGrid>
       </div>
     </section>
   )

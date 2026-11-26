@@ -10,7 +10,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { updateBusinessPlan } from "@/app/actions/business-plans"
 import { FileUpload } from "@/components/file-upload"
 import { useToast } from "@/components/ui/use-toast"
-import type { BusinessPlan } from "@/lib/supabase/database.types"
+import type { BusinessPlan } from "@/lib/pocketbase/types"
 import { Pencil } from "lucide-react"
 
 interface EditBusinessPlanModalProps {

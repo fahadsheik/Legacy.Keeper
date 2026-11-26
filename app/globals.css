@@ -94,3 +94,94 @@
   background-color: hsl(var(--accent));
   color: hsl(var(--accent-foreground));
 }
+
+/* Touch Feedback Styles */
+/* Ripple animation for touch interactions */
+@keyframes ripple {
+  0% {
+    transform: scale(0);
+    opacity: 0.5;
+  }
+  100% {
+    transform: scale(4);
+    opacity: 0;
+  }
+}
+
+.touch-ripple {
+  animation: ripple 600ms ease-out;
+}
+
+/* Enhanced active states for touch devices */
+@media (pointer: coarse) {
+  /* Buttons */
+  button:active:not(:disabled),
+  [role="button"]:active:not([aria-disabled="true"]) {
+    transform: scale(0.97);
+  }
+
+  /* Links */
+  a:active {
+    opacity: 0.7;
+  }
+
+  /* Interactive cards */
+  [role="button"].card:active,
+  .clickable-card:active {
+    transform: scale(0.99);
+  }
+
+  /* Input fields - highlight on focus */
+  input:focus,
+  textarea:focus,
+  select:focus {
+    box-shadow: 0 0 0 3px hsl(var(--ring) / 0.2);
+  }
+
+  /* Checkbox and radio - scale feedback */
+  input[type="checkbox"]:active,
+  input[type="radio"]:active {
+    transform: scale(0.95);
+  }
+
+  /* Tab buttons */
+  [role="tab"]:active {
+    background-color: hsl(var(--accent) / 0.7);
+  }
+
+  /* List items */
+  [role="listitem"]:active,
+  li:active {
+    background-color: hsl(var(--accent) / 0.5);
+  }
+}
+
+/* Ensure smooth transitions for all interactive elements */
+button,
+a,
+[role="button"],
+input,
+textarea,
+select,
+[role="tab"],
+[role="listitem"] {
+  transition-property: transform, opacity, background-color, box-shadow;
+  transition-duration: 100ms;
+  transition-timing-function: ease-out;
+}
+
+/* Disable transitions for reduced motion preference */
+@media (prefers-reduced-motion: reduce) {
+  button,
+  a,
+  [role="button"],
+  input,
+  textarea,
+  select,
+  [role="tab"],
+  [role="listitem"],
+  .touch-ripple {
+    transition: none !important;
+    animation: none !important;
+  }
+}

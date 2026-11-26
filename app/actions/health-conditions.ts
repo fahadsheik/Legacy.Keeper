@@ -1,10 +1,8 @@
 "use server"
 
-import { createServerActionClient } from "@supabase/auth-helpers-nextjs"
-import { cookies } from "next/headers"
 import { revalidatePath } from "next/cache"
-import type { HealthCondition } from "@/lib/supabase/database.types"
-import { createServerClient } from "@/lib/supabase/server"
+import { getAuthenticatedPocketBase } from "@/lib/pocketbase/client"
+import { getUserFromCookie } from "@/lib/pocketbase/auth"
 
 interface AddHealthConditionParams {
   healthRecordId: string
@@ -23,126 +21,83 @@ export async function addHealthCondition({
   description,
   attachmentUrl,
 }: AddHealthConditionParams) {
-  const supabase = createServerActionClient({ cookies })
+  try {
+    const pb = await getAuthenticatedPocketBase()
+    const user = await getUserFromCookie()
+    if (!user) throw new Error("Not authenticated")
 
-  // Get the current user
-  const {
-    data: { session },
-  } = await supabase.auth.getSession()
-  if (!session) {
-    throw new Error("Not authenticated")
+    await pb.collection("health_conditions").create({
+      health_record_id: healthRecordId,
+      condition_name: conditionName,
+      doctor_name: doctorName,
+      visit_date: visitDate,
+      description,
+      attachment_url: attachmentUrl,
+    })
+
+    revalidatePath(`/dashboard/health-records/${healthRecordId}`)
+  } catch (e: any) {
+    throw new Error(e.message ?? "Failed to add health condition")
   }
-
-  // Add the health condition
-  const { error } = await supabase.from("health_conditions").insert({
-    health_record_id: healthRecordId,
-    condition_name: conditionName,
-    doctor_name: doctorName,
-    visit_date: visitDate,
-    description,
-    attachment_url: attachmentUrl,
-  })
-
-  if (error) {
-    console.error("Error adding health condition:", error)
-    throw new Error("Failed to add health condition")
-  }
-
-  revalidatePath(`/dashboard/health-records/${healthRecordId}`)
 }
 
 export async function getHealthConditions(healthRecordId: string) {
-  const supabase = createServerActionClient({ cookies })
-
-  const { data, error } = await supabase
-    .from("health_conditions")
-    .select("*")
-    .eq("health_record_id", healthRecordId)
-    .order("created_at", { ascending: false })
-
-  if (error) {
-    console.error("Error fetching health conditions:", error)
+  try {
+    const pb = await getAuthenticatedPocketBase()
+    const records = await pb
+      .collection("health_conditions")
+      .getFullList({ filter: `health_record_id = "${healthRecordId}"`, sort: "-created" })
+    return records
+  } catch (e: any) {
+    console.error("Error fetching health conditions:", e)
     return []
   }
-
-  return data
 }
 
 export async function getHealthConditionById(id: string) {
-  const cookieStore = cookies()
-  const supabase = createServerClient(cookieStore)
+  try {
+    const pb = await getAuthenticatedPocketBase()
+    const user = await getUserFromCookie()
+    if (!user) return { success: false, error: "Not authenticated", data: null }
 
-  const { data: session, error: sessionError } = await supabase.auth.getSession()
-  if (sessionError || !session.session?.user.id) {
-    return { success: false, error: "Not authenticated", data: null }
+    const record = await pb.collection("health_conditions").getOne(id)
+    return { success: true, data: record }
+  } catch (e: any) {
+    return { success: false, error: e.message ?? "Health condition not found", data: null }
   }
-
-  const { data, error } = await supabase.from("health_conditions").select("*").eq("id", id).single()
-
-  if (error) {
-    console.error("Error fetching health condition:", error)
-    return { success: false, error: error.message, data: null }
-  }
-
-  return { success: true, data: data as HealthCondition }
 }
 
 export async function deleteHealthCondition(id: string, healthRecordId: string) {
-  const supabase = createServerActionClient({ cookies })
-
-  const { error } = await supabase.from("health_conditions").delete().eq("id", id)
-
-  if (error) {
-    console.error("Error deleting health condition:", error)
-    throw new Error("Failed to delete health condition")
+  try {
+    const pb = await getAuthenticatedPocketBase()
+    await pb.collection("health_conditions").delete(id)
+    revalidatePath(`/dashboard/health-records/${healthRecordId}`)
+  } catch (e: any) {
+    throw new Error(e.message ?? "Failed to delete health condition")
   }
-
-  revalidatePath(`/dashboard/health-records/${healthRecordId}`)
 }
 
 export async function updateHealthCondition(formData: FormData) {
   try {
-    const supabase = createServerActionClient({ cookies })
-
-    // Get the current user
-    const {
-      data: { user },
-    } = await supabase.auth.getUser()
-
-    if (!user) {
-      return { success: false, error: "Not authenticated" }
-    }
+    const pb = await getAuthenticatedPocketBase()
+    const user = await getUserFromCookie()
+    if (!user) return { success: false, error: "Not authenticated" }
 
     const id = formData.get("id") as string
     const healthRecordId = formData.get("health_record_id") as string
-    const conditionName = formData.get("condition_name") as string
-    const doctorName = formData.get("doctor_name") as string | null
-    const visitDate = formData.get("visit_date") as string | null
-    const description = formData.get("description") as string | null
-    const attachmentUrl = formData.get("attachment_url") as string | null
 
-    // Update the health condition
-    const { data, error } = await supabase
-      .from("health_conditions")
-      .update({
-        condition_name: conditionName,
-        doctor_name: doctorName,
-        visit_date: visitDate,
-        description: description,
-        attachment_url: attachmentUrl,
-      })
-      .eq("id", id)
-      .select()
-
-    if (error) {
-      console.error("Error updating health condition:", error)
-      return { success: false, error: error.message }
+    const data = {
+      condition_name: formData.get("condition_name") as string,
+      doctor_name: (formData.get("doctor_name") as string) || null,
+      visit_date: (formData.get("visit_date") as string) || null,
+      description: (formData.get("description") as string) || null,
+      attachment_url: (formData.get("attachment_url") as string) || null,
     }
 
+    const record = await pb.collection("health_conditions").update(id, data)
     revalidatePath(`/dashboard/health-records/${healthRecordId}`)
-    return { success: true, data }
-  } catch (error) {
-    console.error("Unexpected error updating health condition:", error)
-    return { success: false, error: "An unexpected error occurred" }
+    return { success: true, data: record }
+  } catch (e: any) {
+    return { success: false, error: e.message ?? "Failed to update health condition" }
   }
 }

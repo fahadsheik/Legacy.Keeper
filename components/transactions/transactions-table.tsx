@@ -1,20 +1,22 @@
 "use client"
 
 import { useState, useEffect } from "react"
+import { useRouter } from "next/navigation"
 import { Download, Filter, Search, X, Pencil, Trash2, Plus, FileText, MoreHorizontal, Eye } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Badge } from "@/components/ui/badge"
 import { exportToCSV } from "@/utils/csv-export"
-import { createClient } from "@/lib/supabase/client"
+import { getPocketBase } from "@/lib/pocketbase/client"
+import { getUser } from "@/lib/pocketbase/auth"
 import { toast } from "@/components/ui/use-toast"
+import { useSuccessModal } from "@/components/providers/success-modal-provider"
 import { format, isAfter, isBefore, parseISO } from "date-fns"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { TransactionFilter } from "./transaction-filter"
 import { AddTransactionModal } from "./add-transaction-modal"
 import { EditTransactionModal } from "./edit-transaction-modal"
-import { DeleteTransactionModal } from "./delete-transaction-modal"
 import { TransactionDetailsModal } from "./transaction-details-modal"
 import {
   DropdownMenu,
@@ -23,7 +25,8 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { Pagination } from "@/components/ui/pagination"
-import type { Tables } from "@/lib/supabase/database.types"
+import type { Tables } from "@/lib/pocketbase/types"
+import { uploadFileToPocketBase } from "@/lib/upload-file"
 
 interface Transaction {
   id: string
@@ -53,11 +56,11 @@ interface TransactionsTableProps {
 }
 
 export function TransactionsTable({ transactions: initialTransactions, currentRole }: TransactionsTableProps) {
+  const router = useRouter()
   const [transactions, setTransactions] = useState<Transaction[]>(initialTransactions)
   const [selectedTransaction, setSelectedTransaction] = useState<Transaction | null>(null)
   const [isDetailsModalOpen, setIsDetailsModalOpen] = useState(false)
   const [isEditModalOpen, setIsEditModalOpen] = useState(false)
-  const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false)
   const [isAddModalOpen, setIsAddModalOpen] = useState(false)
   const [currentPage, setCurrentPage] = useState(1)
   const [itemsPerPage, setItemsPerPage] = useState(10)
@@ -81,6 +84,7 @@ export function TransactionsTable({ transactions: initialTransactions, currentRo
     { id: "other", name: "Others" },
   ])
   const [activePaymentMethod, setActivePaymentMethod] = useState("all")
+  const { showSuccess, showDeleteConfirm } = useSuccessModal()
 
   const handleView = (transaction: Transaction) => {
     setSelectedTransaction(transaction)
@@ -93,8 +97,24 @@ export function TransactionsTable({ transactions: initialTransactions, currentRo
   }
 
   const handleDelete = (transaction: Transaction) => {
-    setSelectedTransaction(transaction)
-    setIsDeleteModalOpen(true)
+    showDeleteConfirm(`Are you sure you want to Delete this transaction?`, async () => {
+      setLoading(true)
+      try {
+        const pb = getPocketBase()
+        await pb.collection("transactions").delete(transaction.id)
+        setTransactions((prev) => prev.filter((t) => t.id !== transaction.id))
+        showSuccess("Transaction Deleted Successfully")
+        router.refresh()
+      } catch (error: any) {
+        toast({
+          title: "Error",
+          description: error.message || "An error occurred while deleting the transaction.",
+          variant: "destructive",
+        })
+      } finally {
+        setLoading(false)
+      }
+    })
   }
 
   const handlePageChange = (page: number) => {
@@ -105,11 +125,6 @@ export function TransactionsTable({ transactions: initialTransactions, currentRo
     setItemsPerPage(Number(value))
     setCurrentPage(1)
   }
-
-  const startIndex = (currentPage - 1) * itemsPerPage
-  const endIndex = startIndex + itemsPerPage
-  const currentTransactions = transactions.slice(startIndex, endIndex)
-  const totalPages = Math.ceil(transactions.length / itemsPerPage)
 
   // Apply filters to the data
   const applyFilters = (data: Transaction[]) => {
@@ -151,6 +166,22 @@ export function TransactionsTable({ transactions: initialTransactions, currentRo
     })
   }
 
+  // Filter transactions based on search query and filters
+  const filteredTransactions = applyFilters(
+    transactions.filter(
+      (transaction) =>
+        transaction.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
+        (transaction.payment_mode && transaction.payment_mode.toLowerCase().includes(searchQuery.toLowerCase())) ||
+        (transaction.description && transaction.description.toLowerCase().includes(searchQuery.toLowerCase())),
+    ),
+  )
+
+  // Pagination should be based on filtered transactions
+  const startIndex = (currentPage - 1) * itemsPerPage
+  const endIndex = startIndex + itemsPerPage
+  const currentTransactions = filteredTransactions.slice(startIndex, endIndex)
+  const totalPages = Math.ceil(filteredTransactions.length / itemsPerPage)
+
   // Update active filters display
   useEffect(() => {
     const newActiveFilters: string[] = []
@@ -171,17 +202,6 @@ export function TransactionsTable({ transactions: initialTransactions, currentRo
     setActiveFilters(newActiveFilters)
   }, [filters, activePaymentMethod, paymentMethods])
 
-  // Filter transactions based on search query and filters
-  const filteredTransactions = applyFilters(
-    transactions.filter(
-      (transaction) =>
-        transaction.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        (transaction.payment_mode && transaction.payment_mode.toLowerCase().includes(searchQuery.toLowerCase())) ||
-        (transaction.description && transaction.description.toLowerCase().includes(searchQuery.toLowerCase())),
-    ),
-  )
-
-  // Handle transaction actions
   const handleViewDetails = (transaction: Transaction) => {
     setSelectedTransaction(transaction)
     setIsDetailsModalOpen(true)
@@ -193,86 +213,48 @@ export function TransactionsTable({ transactions: initialTransactions, currentRo
   }
 
   const handleDeleteTransaction = (transaction: Transaction) => {
-    setSelectedTransaction(transaction)
-    setIsDeleteModalOpen(true)
-  }
-
-  const handleConfirmDelete = async () => {
-    if (selectedTransaction) {
-      setLoading(true)
-      try {
-        const supabase = createClient()
-
-        // Delete the transaction from the database
-        const { error } = await supabase.from("transactions").delete().eq("id", selectedTransaction.id)
-
-        if (error) throw error
-
-        // Update the local state
-        setTransactions((prev) => prev.filter((transaction) => transaction.id !== selectedTransaction.id))
-
-        toast({
-          title: "Transaction deleted",
-          description: "The transaction has been successfully deleted.",
-        })
-      } catch (error: any) {
-        toast({
-          title: "Error",
-          description: error.message || "An error occurred while deleting the transaction.",
-          variant: "destructive",
-        })
-      } finally {
-        setLoading(false)
-        setIsDeleteModalOpen(false)
-        setSelectedTransaction(null)
-      }
-    }
+    handleDelete(transaction)
   }
 
   const handleAddTransaction = () => {
     setIsAddModalOpen(true)
   }
 
-  const handleSaveTransaction = async (newTransaction: Partial<Transaction>) => {
+  const handleSaveTransaction = async (newTransaction: Partial<Transaction>, attachmentFile?: File | null) => {
     setLoading(true)
     try {
-      const supabase = createClient()
-
-      // Get the current user
-      const {
-        data: { user },
-      } = await supabase.auth.getUser()
-
+      const pb = getPocketBase()
+      const user = getUser()
       if (!user) throw new Error("User not authenticated")
 
-      // Add the transaction to the database
-      const { data, error } = await supabase
-        .from("transactions")
-        .insert({
-          user_id: user.id,
-          name: newTransaction.name || "",
-          amount: newTransaction.amount || 0,
-          transaction_type: newTransaction.transaction_type || "Paid",
-          payment_mode: newTransaction.payment_mode || "Cash",
-          date: newTransaction.date || new Date().toISOString(),
-          description: newTransaction.description || null,
-          attachment_url: newTransaction.attachment_url || null,
-          created_at: new Date().toISOString(),
-          updated_at: new Date().toISOString(),
-        })
-        .select()
+      const now = new Date().toISOString()
 
-      if (error) throw error
-
-      // Update the local state
-      if (data && data.length > 0) {
-        setTransactions((prev) => [...prev, data[0]])
+      // Upload file first if provided, get back a real PocketBase URL
+      let attachmentUrl: string | null = null
+      if (attachmentFile) {
+        attachmentUrl = await uploadFileToPocketBase(attachmentFile)
       }
 
-      toast({
-        title: "Transaction added",
-        description: "The transaction has been successfully added.",
-      })
+      const record = {
+        user_id: user.id,
+        name: newTransaction.name || "",
+        amount: newTransaction.amount || 0,
+        transaction_type: newTransaction.transaction_type || "Paid",
+        payment_mode: newTransaction.payment_mode || "Cash",
+        date: newTransaction.date || now,
+        description: newTransaction.description || null,
+        attachment_url: attachmentUrl,
+        created_at: now,
+        updated_at: now,
+      }
+
+      const data = await pb.collection("transactions").create(record)
+      const inserted: Transaction = { ...(data as unknown as Transaction), attachment_url: attachmentUrl }
+      setTransactions((prev) => [inserted, ...prev])
+
+      showSuccess("Transaction Added Successfully")
+      setIsAddModalOpen(false)
+      router.refresh()
     } catch (error: any) {
       toast({
         title: "Error",
@@ -281,51 +263,18 @@ export function TransactionsTable({ transactions: initialTransactions, currentRo
       })
     } finally {
       setLoading(false)
-      setIsEditModalOpen(false)
     }
   }
 
   const handleUpdateTransaction = async (updatedTransaction: Transaction) => {
-    setLoading(true)
-    try {
-      const supabase = createClient()
-
-      // Update the transaction in the database
-      const { error } = await supabase
-        .from("transactions")
-        .update({
-          name: updatedTransaction.name,
-          amount: updatedTransaction.amount,
-          transaction_type: updatedTransaction.transaction_type,
-          payment_mode: updatedTransaction.payment_mode,
-          date: updatedTransaction.date,
-          description: updatedTransaction.description,
-          attachment_url: updatedTransaction.attachment_url,
-          updated_at: new Date().toISOString(),
-        })
-        .eq("id", updatedTransaction.id)
-
-      if (error) throw error
-
-      // Update the local state
-      setTransactions((prev) =>
-        prev.map((transaction) => (transaction.id === updatedTransaction.id ? updatedTransaction : transaction)),
-      )
-
-      toast({
-        title: "Transaction updated",
-        description: "The transaction has been successfully updated.",
-      })
-    } catch (error: any) {
-      toast({
-        title: "Error",
-        description: error.message || "An error occurred while updating the transaction.",
-        variant: "destructive",
-      })
-    } finally {
-      setLoading(false)
-      setIsEditModalOpen(false)
-    }
+    // The edit modal already saved to PocketBase and resolved the attachment URL.
+    // Just update local state and refresh.
+    setTransactions((prev) =>
+      prev.map((t) => (t.id === updatedTransaction.id ? updatedTransaction : t)),
+    )
+    showSuccess("Transaction Updated Successfully")
+    setIsEditModalOpen(false)
+    router.refresh()
   }
 
   // Handle filter changes
@@ -405,30 +354,31 @@ export function TransactionsTable({ transactions: initialTransactions, currentRo
                 <TransactionFilter filters={filters} onFilterChange={handleFilterChange} onClose={() => {}} />
               </PopoverContent>
             </Popover>
-            <Button variant="outline" size="sm" className="h-9" onClick={handleDownload}>
+            <Button variant="outline" size="sm" className="h-9 export-btn" onClick={handleDownload}>
               <Download className="mr-2 h-4 w-4" />
               Download
             </Button>
-            <Button size="sm" className="h-9" onClick={handleAddTransaction}>
+            <Button size="sm" className="h-9 add-transaction-btn" onClick={handleAddTransaction}>
               <Plus className="mr-2 h-4 w-4" />
               Add New Transaction
             </Button>
           </div>
         </div>
 
-        {/* Payment Method Tabs */}
-        <div className="flex flex-wrap gap-2 px-4">
-          {paymentMethods.map((method) => (
-            <Button
-              key={method.id}
-              variant={activePaymentMethod === method.id ? "default" : "outline"}
-              size="sm"
-              className={`h-9 ${activePaymentMethod === method.id ? "bg-primary text-white" : ""}`}
-              onClick={() => setActivePaymentMethod(method.id)}
-            >
-              {method.name}
-            </Button>
-          ))}
+        {/* Payment Method Filter Dropdown */}
+        <div className="px-4">
+          <Select value={activePaymentMethod} onValueChange={setActivePaymentMethod}>
+            <SelectTrigger className="w-full sm:w-[200px]">
+              <SelectValue placeholder="Payment Method" />
+            </SelectTrigger>
+            <SelectContent>
+              {paymentMethods.map((method) => (
+                <SelectItem key={method.id} value={method.id}>
+                  {method.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         </div>
 
         {/* Active filters display */}
@@ -455,7 +405,7 @@ export function TransactionsTable({ transactions: initialTransactions, currentRo
           </div>
         )}
 
-        <div className="overflow-x-auto">
+        <div className="overflow-x-auto transactions-table">
           <table className="w-full">
             <thead>
               <tr className="border-b text-left text-sm font-medium text-gray-500">
@@ -463,7 +413,7 @@ export function TransactionsTable({ transactions: initialTransactions, currentRo
                 <th className="px-4 py-3">Amount</th>
                 <th className="px-4 py-3">Transaction Type</th>
                 <th className="px-4 py-3">Payment Mode</th>
-                <th className="px-4 py-3">Date</th>
+                <th className="px-4 py-3">Transaction Date</th>
                 <th className="px-4 py-3">Action</th>
               </tr>
             </thead>
@@ -494,7 +444,7 @@ export function TransactionsTable({ transactions: initialTransactions, currentRo
                           className="h-8 w-8"
                           onClick={() => handleViewDetails(transaction)}
                         >
-                          <FileText className="h-4 w-4" />
+                          <Eye className="h-4 w-4" />
                           <span className="sr-only">View Details</span>
                         </Button>
                         {currentRole !== "nominee" && (
@@ -592,7 +542,7 @@ export function TransactionsTable({ transactions: initialTransactions, currentRo
       <AddTransactionModal
         isOpen={isAddModalOpen}
         onClose={() => setIsAddModalOpen(false)}
-        onSave={handleSaveTransaction}
+        onSave={(tx, file) => handleSaveTransaction(tx, file)}
       />
 
       {/* Edit Transaction Modal */}
@@ -604,13 +554,6 @@ export function TransactionsTable({ transactions: initialTransactions, currentRo
           onSave={handleUpdateTransaction}
         />
       )}
-
-      {/* Delete Transaction Modal */}
-      <DeleteTransactionModal
-        isOpen={isDeleteModalOpen}
-        onClose={() => setIsDeleteModalOpen(false)}
-        onConfirm={handleConfirmDelete}
-      />
 
       {/* Transaction Details Modal */}
       {selectedTransaction && (

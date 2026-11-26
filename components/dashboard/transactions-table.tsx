@@ -2,7 +2,7 @@
 
 import { useState } from "react"
 import { ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight } from "lucide-react"
-import type { Tables } from "@/lib/supabase/database.types"
+import type { Tables } from "@/lib/pocketbase/types"
 import { format, parseISO } from "date-fns"
 
 interface TransactionsTableProps {
@@ -25,7 +25,7 @@ export function TransactionsTable({ transactions }: TransactionsTableProps) {
         <table className="w-full">
           <thead>
             <tr className="border-b text-left text-sm font-medium text-gray-500">
-              <th className="px-6 py-3">Date</th>
+              <th className="px-6 py-3">Transaction Date</th>
               <th className="px-6 py-3">Transaction Name</th>
               <th className="px-6 py-3">Transaction Type</th>
               <th className="px-6 py-3">Payment Mode</th>

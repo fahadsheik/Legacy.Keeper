@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createAdminClient } from "@/lib/supabase/admin";
+import { getPocketBase } from "@/lib/pocketbase/client";
 
 // Mark this route as dynamic
 export const dynamic = 'force-dynamic'
@@ -10,99 +10,54 @@ export async function POST(request: NextRequest) {
     if (!nomineeId) {
       return NextResponse.json({ error: "Missing nomineeId" }, { status: 400 });
     }
-    const supabase = createAdminClient();
-    
+    const pb = getPocketBase();
+
     // Update nominee status
-    const { error } = await supabase
-      .from("nominees")
-      .update({ status: "pending" })
-      .eq("id", nomineeId);
-    if (error) {
-      return NextResponse.json({ error: error.message }, { status: 500 });
-    }
+    await pb.collection("nominees").update(nomineeId, { status: "pending" });
 
-    // Get nominee details including user_id
-    const { data: nominee } = await supabase
-      .from("nominees")
-      .select("email, name, user_id")
-      .eq("id", nomineeId)
-      .single();
-
-    console.log("Nominee details:", nominee);
-
-    if (!nominee) {
+    // Get nominee details
+    let nominee: Record<string, unknown>;
+    try {
+      nominee = await pb.collection("nominees").getOne(nomineeId);
+    } catch {
       return NextResponse.json({ error: "Nominee not found" }, { status: 404 });
     }
 
     // Get the user ID for the nominee's email
-    const { data: userData } = await supabase
-      .from("users")
-      .select("id")
-      .eq("email", nominee.email)
-      .single();
+    const nomineeUsers = await pb.collection("users").getFullList({
+      filter: `email = "${nominee.email}"`,
+    });
 
-    console.log("User data for nominee:", userData);
-
-    if (userData) {
+    if (nomineeUsers.length > 0) {
       // Create notification for the nominee
-      const nomineeNotification = {
-        user_id: userData.id,
+      await pb.collection("notifications").create({
+        user_id: nomineeUsers[0].id,
         type: "nominee_request",
         title: "Nominee Request",
-        message: `You have received a request to be a nominee. Please review and respond.`,
-        data: { 
+        message: "You have received a request to be a nominee. Please review and respond.",
+        data: {
           nomineeId,
           nomineeEmail: nominee.email,
-          requestedSections: [], // Empty array since this is just a request to be a nominee
-          status: "pending"
+          requestedSections: [],
+          status: "pending",
         },
-        read: false,
-        created_at: new Date().toISOString(),
-      };
-
-      console.log("Creating nominee notification:", nomineeNotification);
-
-      const { data: nomineeNotifData, error: nomineeNotifError } = await supabase
-        .from("notifications")
-        .insert(nomineeNotification)
-        .select()
-        .single();
-
-      if (nomineeNotifError) {
-        console.error("Error creating nominee notification:", nomineeNotifError);
-      } else {
-        console.log("Nominee notification created:", nomineeNotifData);
-      }
+        is_read: false,
+      });
 
       // Also notify the trustee (user who sent the request)
-      const trusteeNotification = {
+      await pb.collection("notifications").create({
         user_id: nominee.user_id,
         type: "nominee_request_sent",
         title: "Nominee Request Sent",
         message: `A request has been sent to ${nominee.name} (${nominee.email}) to be a nominee.`,
-        data: { 
+        data: {
           nomineeId,
           nomineeEmail: nominee.email,
           nomineeName: nominee.name,
-          status: "pending"
+          status: "pending",
         },
-        read: false,
-        created_at: new Date().toISOString(),
-      };
-
-      console.log("Creating trustee notification:", trusteeNotification);
-
-      const { data: trusteeNotifData, error: trusteeNotifError } = await supabase
-        .from("notifications")
-        .insert(trusteeNotification)
-        .select()
-        .single();
-
-      if (trusteeNotifError) {
-        console.error("Error creating trustee notification:", trusteeNotifError);
-      } else {
-        console.log("Trustee notification created:", trusteeNotifData);
-      }
+        is_read: false,
+      });
     }
 
     return NextResponse.json({ success: true });
@@ -110,4 +65,4 @@ export async function POST(request: NextRequest) {
     console.error("Error in send-nominee-request:", error);
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });
   }
-} 
+}

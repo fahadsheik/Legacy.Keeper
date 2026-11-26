@@ -20,10 +20,6 @@ const nextConfig = {
   },
   // Enable compression
   compress: true,
-  // Optimize bundle
-  swcMinify: true,
-  // Optimize fonts
-  optimizeFonts: true,
   // Enable modern JavaScript features
   modularizeImports: {
     'lucide-react': {

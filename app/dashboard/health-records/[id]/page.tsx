@@ -1,4 +1,5 @@
-import { createServerComponentClient } from "@supabase/auth-helpers-nextjs"
+import { getPocketBase } from "@/lib/pocketbase/client"
+import { getUser } from "@/lib/pocketbase/auth"
 import { cookies } from "next/headers"
 import { notFound } from "next/navigation"
 import { format } from "date-fns"
@@ -22,13 +23,17 @@ export default async function Page({ params, searchParams }: PageProps) {
   const { id } = await params
   await searchParams // We need to await this even if we don't use it
 
-  const cookieStore = cookies()
-  const supabase = createServerComponentClient({ cookies: () => cookieStore })
+  const pb = getPocketBase()
 
   // Fetch the health record
-  const { data: record, error } = await supabase.from("health_records").select("*").eq("id", id).single()
+  let record: any
+  try {
+    record = await pb.collection("health_records").getOne(id)
+  } catch {
+    notFound()
+  }
 
-  if (error || !record) {
+  if (!record) {
     notFound()
   }
 
@@ -120,7 +125,7 @@ export default async function Page({ params, searchParams }: PageProps) {
                       {condition.visit_date ? ` • ${formatDate(condition.visit_date)}` : ""}
                     </p>
                   </div>
-                  <HealthConditionActions condition={condition} />
+                  <HealthConditionActions condition={condition as any} />
                   </div>
                 </div>
               ))}

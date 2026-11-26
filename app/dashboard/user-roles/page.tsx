@@ -1,4 +1,5 @@
-import { createServerComponentClient } from "@supabase/auth-helpers-nextjs";
+import { getPocketBase } from "@/lib/pocketbase/client";
+import { getUserFromCookie } from "@/lib/pocketbase/auth";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { getCurrentRoleFromSession } from "@/app/actions/user-roles";
@@ -7,14 +8,10 @@ import { getCurrentRoleFromSession } from "@/app/actions/user-roles";
 export const dynamic = 'force-dynamic'
 
 export default async function UserRolesPage() {
-  const cookieStore = cookies()
-  const supabase = createServerComponentClient({ cookies: () => cookieStore })
+  const cookieStore = await cookies()
+  const user = await getUserFromCookie()
 
-  const {
-    data: { session },
-  } = await supabase.auth.getSession();
-
-  if (!session) {
+  if (!user) {
     redirect("/");
   }
 
@@ -39,4 +36,4 @@ export default async function UserRolesPage() {
       </div>
     </div>
   );
-} 
+}

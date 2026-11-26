@@ -2,33 +2,30 @@
 export const dynamic = 'force-dynamic'
 
 import { NextRequest, NextResponse } from "next/server"
-import { createServerClient } from "@/lib/supabase/server"
+import { getAuthenticatedPocketBase } from "@/lib/pocketbase/client"
+import { getUserFromCookie } from "@/lib/pocketbase/auth"
 
 export async function POST(req: NextRequest) {
   try {
+    const user = await getUserFromCookie()
+    if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
+
     const body = await req.json()
-    const { id, title, amount, comment, transactionType, details, attachment, email } = body
+    const { id, title, amount, comment, transactionType, details, attachment } = body
     if (!id) {
       return NextResponse.json({ error: "Request ID is required" }, { status: 400 })
     }
-    const supabase = createServerClient()
-    // Optionally: check if user is sender
-    const { error } = await supabase
-      .from("requests")
-      .update({
-        title,
-        amount: Number(amount),
-        comment,
-        transaction_type: transactionType,
-        details,
-        attachment,
-      })
-      .eq("id", id)
-    if (error) {
-      return NextResponse.json({ error: error.message }, { status: 500 })
-    }
+    const pb = await getAuthenticatedPocketBase()
+    await pb.collection("requests").update(id, {
+      title,
+      amount: Number(amount),
+      comment,
+      transaction_type: transactionType,
+      details,
+      attachment_url: attachment || null,
+    })
     return NextResponse.json({ success: true })
-  } catch (e) {
-    return NextResponse.json({ error: "Server error" }, { status: 500 })
+  } catch (e: any) {
+    return NextResponse.json({ error: e.message || "Server error" }, { status: 500 })
   }
-} 
+}

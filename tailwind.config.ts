@@ -18,6 +18,16 @@ const config = {
         "2xl": "1400px",
       },
     },
+    screens: {
+      'sm': '640px',
+      'md': '768px',
+      'lg': '1024px',
+      'xl': '1280px',
+      '2xl': '1536px',
+      // Landscape orientation support
+      'landscape': { 'raw': '(orientation: landscape)' },
+      'portrait': { 'raw': '(orientation: portrait)' },
+    },
     extend: {
       colors: {
         border: "hsl(var(--border))",

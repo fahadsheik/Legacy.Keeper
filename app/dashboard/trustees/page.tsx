@@ -1,6 +1,7 @@
 import type { Metadata } from "next"
 import { TrusteesClient } from "@/components/trustees/trustees-client"
-import { createServerClient } from "@/lib/supabase/server"
+import { getPocketBase, getAuthenticatedPocketBase } from "@/lib/pocketbase/client"
+import { getUserFromCookie } from "@/lib/pocketbase/auth"
 
 export const metadata: Metadata = {
   title: "Trustees | Legacy Keeper",
@@ -8,28 +9,26 @@ export const metadata: Metadata = {
 }
 
 export default async function TrusteesPage() {
-  const supabase = createServerClient()
-
-  // Get the current user
-  const {
-    data: { user },
-  } = await supabase.auth.getUser()
+  const user = await getUserFromCookie()
 
   if (!user) {
     return <div>Please log in to view this page.</div>
   }
 
-  // Fetch trustees
-  const { data: trustees, error } = await supabase
-    .from("trustees")
-    .select("*")
-    .eq("user_id", user.id)
-    .order("created_at", { ascending: false })
+  const pb = await getAuthenticatedPocketBase()
 
-  if (error) {
+  // Fetch trustees
+  let trustees: any[] = []
+  try {
+    const result = await pb.collection("trustees").getList(1, 200, {
+      filter: `user_id = "${user.id}"`,
+      sort: "-created",
+    })
+    trustees = result.items
+  } catch (error) {
     console.error("Error fetching trustees:", error)
     return <div>Error loading trustees. Please try again later.</div>
   }
 
-  return <TrusteesClient initialTrustees={trustees || []} />
+  return <TrusteesClient initialTrustees={trustees} />
 }

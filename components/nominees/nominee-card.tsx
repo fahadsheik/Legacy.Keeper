@@ -18,6 +18,7 @@ interface Nominee {
   relationship: string
   phone: string
   access_categories: string[]
+  access_level?: string
   profile_photo_url: string | null
   government_id_url: string | null
   status: string
@@ -167,6 +168,26 @@ export function NomineeCard({ nominee, onEdit, onDelete }: NomineeCardProps) {
             <div>
               <h3 className="text-sm font-medium text-gray-500">Phone</h3>
               <p className="mt-1">{nominee.phone}</p>
+            </div>
+            <div>
+              <h3 className="text-sm font-medium text-gray-500">Access Timing</h3>
+              <p className="mt-1">
+                {nominee.access_level === "after_death" ? (
+                  <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-sm bg-amber-100 text-amber-800 border border-amber-200">
+                    <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+                      <path d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
+                    </svg>
+                    After Death
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-sm bg-green-100 text-green-800 border border-green-200">
+                    <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+                      <path d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
+                    </svg>
+                    Immediate Access
+                  </span>
+                )}
+              </p>
             </div>
           </div>
           <DialogFooter>

@@ -7,7 +7,11 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "
 import { Button } from "@/components/ui/button"
 import { useToast } from "@/components/ui/use-toast"
 import { updateNominee } from "@/app/actions/nominees"
+import { getUserContacts } from "@/app/actions/contacts"
+import type { Contact } from "@/app/actions/contacts"
 import { X } from "lucide-react"
+import { ContactAutocomplete } from "@/components/ui/contact-autocomplete"
+import { ResponsiveForm } from "@/components/forms/responsive-form"
 
 interface Nominee {
   id: string
@@ -16,6 +20,7 @@ interface Nominee {
   relationship: string
   phone: string
   access_categories: string[]
+  access_level?: string
   profile_photo_url: string | null
   government_id_url: string | null
 }
@@ -31,6 +36,10 @@ export function EditNomineeModal({ isOpen, onClose, nominee, onSuccess }: EditNo
   const [isLoading, setIsLoading] = useState(false)
   const [profilePhotoPreview, setProfilePhotoPreview] = useState<string | null>(nominee.profile_photo_url)
   const [selectedCategories, setSelectedCategories] = useState<string[]>(nominee.access_categories || [])
+  const [accessLevel, setAccessLevel] = useState<string>(nominee.access_level || "immediate")
+  const [nomineeName, setNomineeName] = useState(nominee.name)
+  const [nomineeEmail, setNomineeEmail] = useState(nominee.email)
+  const [contacts, setContacts] = useState<Contact[]>([])
   const formRef = useRef<HTMLFormElement>(null)
   const { toast } = useToast()
   const [governmentIdMarkedForDelete, setGovernmentIdMarkedForDelete] = useState(false)
@@ -40,6 +49,12 @@ export function EditNomineeModal({ isOpen, onClose, nominee, onSuccess }: EditNo
     if (isOpen) {
       setProfilePhotoPreview(nominee.profile_photo_url)
       setSelectedCategories(nominee.access_categories || [])
+      setAccessLevel(nominee.access_level || "immediate")
+      setNomineeName(nominee.name)
+      setNomineeEmail(nominee.email)
+      getUserContacts().then((res) => {
+        if (res.success) setContacts(res.contacts)
+      })
     }
   }, [isOpen, nominee])
 
@@ -50,6 +65,8 @@ export function EditNomineeModal({ isOpen, onClose, nominee, onSuccess }: EditNo
     try {
       const formData = new FormData(e.currentTarget)
       formData.append("id", nominee.id)
+      formData.set("name", nomineeName)
+      formData.set("email", nomineeEmail)
 
       // Add selected categories to formData
       selectedCategories.forEach((category) => {
@@ -109,7 +126,7 @@ export function EditNomineeModal({ isOpen, onClose, nominee, onSuccess }: EditNo
     }
   }
 
-  const categories = ["Finance", "Family", "Financial Planning"]
+  const categories = ["Finance", "Financial Planning"]
 
   // Drag and drop handler
   const handleGovernmentIdDrop = useCallback((e: React.DragEvent<HTMLDivElement>) => {
@@ -130,12 +147,12 @@ export function EditNomineeModal({ isOpen, onClose, nominee, onSuccess }: EditNo
 
   return (
     <Dialog open={isOpen} onOpenChange={onClose}>
-      <DialogContent className="sm:max-w-[600px]">
+      <DialogContent className="w-full h-full sm:h-auto sm:max-w-[600px] max-h-[100vh] sm:max-h-[90vh] overflow-y-auto p-4 sm:p-6">
         <DialogHeader>
           <DialogTitle>Edit Nominee</DialogTitle>
         </DialogHeader>
         <form ref={formRef} onSubmit={handleSubmit} className="space-y-6">
-          <div className="grid grid-cols-2 gap-4">
+          <ResponsiveForm layout="double">
             <div>
               <label htmlFor="name" className="block text-sm font-medium text-gray-700">
                 Nominee Name
@@ -144,27 +161,32 @@ export function EditNomineeModal({ isOpen, onClose, nominee, onSuccess }: EditNo
                 type="text"
                 id="name"
                 name="name"
-                defaultValue={nominee.name}
                 required
-                className="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500"
+                value={nomineeName}
+                onChange={(e) => setNomineeName(e.target.value)}
+                className="mt-1 block w-full px-3 py-2 h-11 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500"
               />
             </div>
             <div>
               <label htmlFor="email" className="block text-sm font-medium text-gray-700">
                 Email Id
               </label>
-              <input
-                type="email"
+              <ContactAutocomplete
                 id="email"
                 name="email"
-                defaultValue={nominee.email}
+                contacts={contacts}
+                value={nomineeEmail}
+                onChange={setNomineeEmail}
+                onSelectContact={(c) => { if (c.name) setNomineeName(c.name) }}
+                placeholder="Enter email"
+                cacheKey="nominee"
                 required
-                className="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500"
+                className="mt-1"
               />
             </div>
-          </div>
+          </ResponsiveForm>
 
-          <div className="grid grid-cols-2 gap-4">
+          <ResponsiveForm layout="double">
             <div>
               <label htmlFor="relationship" className="block text-sm font-medium text-gray-700">
                 Relationship
@@ -174,7 +196,7 @@ export function EditNomineeModal({ isOpen, onClose, nominee, onSuccess }: EditNo
                 id="relationship"
                 name="relationship"
                 defaultValue={nominee.relationship || ""}
-                className="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500"
+                className="mt-1 block w-full px-3 py-2 h-11 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500"
               />
             </div>
             <div>
@@ -186,13 +208,21 @@ export function EditNomineeModal({ isOpen, onClose, nominee, onSuccess }: EditNo
                 id="phone"
                 name="phone"
                 defaultValue={nominee.phone || ""}
-                className="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500"
+                className="mt-1 block w-full px-3 py-2 h-11 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500"
               />
             </div>
-          </div>
+          </ResponsiveForm>
 
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-2">Access to Category</label>
+            <div className="bg-green-50 border border-green-200 rounded-lg p-3 mb-3">
+              <p className="text-sm text-green-800">
+                <span className="font-semibold">✓ Family Section:</span> Always accessible (Insurance, Health Records, Family Vaults, Digital Accounts, Documents Store)
+              </p>
+            </div>
+            <p className="text-xs text-gray-600 mb-2">
+              Select additional sections to share. Access timing applies to selected sections only.
+            </p>
             <div className="flex flex-wrap gap-2">
               {categories.map((category) => (
                 <div
@@ -206,6 +236,49 @@ export function EditNomineeModal({ isOpen, onClose, nominee, onSuccess }: EditNo
                   {selectedCategories.includes(category) && <X className="ml-1 h-3 w-3" />}
                 </div>
               ))}
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-2">
+              Access Timing
+            </label>
+            <p className="text-xs text-gray-600 mb-3">
+              This timing applies to Finance and Financial Planning sections only. Family section is always accessible.
+            </p>
+            <div className="space-y-3">
+              <label className="flex items-start gap-3 p-3 border-2 rounded-lg cursor-pointer hover:border-[#0a2642] transition-colors">
+                <input
+                  type="radio"
+                  name="access_level"
+                  value="immediate"
+                  checked={accessLevel === "immediate"}
+                  onChange={(e) => setAccessLevel(e.target.value)}
+                  className="mt-1"
+                />
+                <div>
+                  <p className="font-medium text-gray-900">Immediate Access</p>
+                  <p className="text-sm text-gray-500">
+                    Nominee will receive email notification and can access selected sections immediately
+                  </p>
+                </div>
+              </label>
+              <label className="flex items-start gap-3 p-3 border-2 rounded-lg cursor-pointer hover:border-[#0a2642] transition-colors">
+                <input
+                  type="radio"
+                  name="access_level"
+                  value="after_death"
+                  checked={accessLevel === "after_death"}
+                  onChange={(e) => setAccessLevel(e.target.value)}
+                  className="mt-1"
+                />
+                <div>
+                  <p className="font-medium text-gray-900">After Death</p>
+                  <p className="text-sm text-gray-500">
+                    Access granted only after death/health condition is confirmed by trustee
+                  </p>
+                </div>
+              </label>
             </div>
           </div>
 

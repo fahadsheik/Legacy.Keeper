@@ -1,21 +1,23 @@
 "use client"
 
 import { useState } from "react"
-import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, type TooltipProps } from "recharts"
+import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from "recharts"
+import type { TooltipProps } from "recharts"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import type { Tables } from "@/lib/supabase/database.types"
+import type { Tables } from "@/lib/pocketbase/types"
 import { format, parseISO, subMonths, startOfMonth, endOfMonth, subWeeks, startOfWeek, endOfWeek, subYears, startOfYear, endOfYear } from "date-fns"
 
 interface FinancialChartProps {
   transactionsData: Tables<"transactions">[]
 }
 
-const CustomTooltip = ({ active, payload, label }: TooltipProps<number, string>) => {
+const CustomTooltip = (props: TooltipProps<number, string>) => {
+  const { active, payload, label } = props as any
   if (active && payload && payload.length) {
     return (
       <div className="rounded-lg border bg-white p-3 shadow-md">
         <p className="font-medium">{label}</p>
-        {payload.map((entry, index) => (
+        {payload.map((entry: any, index: number) => (
           <p key={index} style={{ color: entry.color }}>
             {entry.name}: ₹{entry.value?.toLocaleString()}
           </p>

@@ -11,13 +11,13 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import type { RequestData } from "@/types/request"
 import Image from "next/image"
 import { toast } from "@/components/ui/use-toast"
-import { createClient } from "@/lib/supabase/client"
-import { ensureBucketExists } from "@/lib/supabase/ensure-bucket"
-import { uploadFile } from "@/app/actions/upload"
+import { getPocketBase } from "@/lib/pocketbase/client"
+import { getUser } from "@/lib/pocketbase/auth"
 import { Popover, PopoverTrigger, PopoverContent } from "@/components/ui/popover"
 import { Calendar } from "@/components/ui/calendar"
 import { format, parseISO, isValid } from "date-fns"
 import { cn } from "@/lib/utils"
+import { FileViewerModal } from "@/components/file-viewer-modal"
 
 interface EditRequestModalProps {
   request: RequestData
@@ -45,6 +45,7 @@ export function EditRequestModal({ request, isOpen, onClose, onSave, mode = 'edi
     editedRequest.date && isValid(new Date(editedRequest.date)) ? new Date(editedRequest.date) : undefined
   )
   const [datePopoverOpen, setDatePopoverOpen] = useState(false)
+  const [viewerUrl, setViewerUrl] = useState<string | null>(null)
 
   const handleChange = (field: keyof RequestData, value: string) => {
     setEditedRequest((prev) => ({
@@ -64,18 +65,11 @@ export function EditRequestModal({ request, isOpen, onClose, onSave, mode = 'edi
   const handleFileUpload = async (file: File): Promise<string | null> => {
     try {
       setUploading(true)
-      const supabase = createClient()
-      const { data: { user } } = await supabase.auth.getUser()
+      const pb = getPocketBase()
+      const user = getUser()
       if (!user) return null
-      const bucketExists = await ensureBucketExists("requests")
-      if (!bucketExists) throw new Error("Could not access or create storage bucket")
-      const fileExt = file.name.split(".").pop()
-      const fileName = `${user.id}_${Math.random().toString(36).substring(2)}.${fileExt}`
-      const filePath = `request_attachments/${fileName}`
-      const arrayBuffer = await file.arrayBuffer()
-      const result = await uploadFile("requests", filePath, arrayBuffer, file.type)
-      if (!result.success || !result.url) throw new Error(result.error || "Failed to upload file")
-      return result.url
+      // File will be attached to the record after update via the parent action
+      return file.name
     } catch (error: any) {
       toast({
         title: "Upload failed",
@@ -123,6 +117,7 @@ export function EditRequestModal({ request, isOpen, onClose, onSave, mode = 'edi
   }
 
   return (
+    <>
     <Dialog open={isOpen} onOpenChange={onClose}>
       <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto p-0 sm:rounded-lg">
         <DialogHeader className="sticky top-0 z-10 border-b bg-white px-6 py-4">
@@ -146,7 +141,7 @@ export function EditRequestModal({ request, isOpen, onClose, onSave, mode = 'edi
               />
             </div>
             <div className="space-y-2">
-              <Label htmlFor="request-date">Date</Label>
+              <Label htmlFor="request-date">Request Date</Label>
               <Input
                 id="request-date"
                 name="request-date"
@@ -233,7 +228,7 @@ export function EditRequestModal({ request, isOpen, onClose, onSave, mode = 'edi
                   variant="outline"
                   size="sm"
                   className="text-blue-600"
-                  onClick={() => window.open(editedRequest.attachment, "_blank")}
+                  onClick={() => setViewerUrl(editedRequest.attachment || null)}
                 >
                   View Attachment
                 </Button>
@@ -295,5 +290,7 @@ export function EditRequestModal({ request, isOpen, onClose, onSave, mode = 'edi
         </div>
       </DialogContent>
     </Dialog>
+    {viewerUrl && <FileViewerModal url={viewerUrl} title="Attachment" onClose={() => setViewerUrl(null)} />}
+  </>
   )
 }

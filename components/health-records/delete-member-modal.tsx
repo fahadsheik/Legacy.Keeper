@@ -13,7 +13,7 @@ import {
 import { Button } from "@/components/ui/button"
 import { deleteHealthRecord } from "@/app/actions/health-records"
 import { useToast } from "@/components/ui/use-toast"
-import type { HealthRecord } from "@/lib/supabase/database.types"
+import type { HealthRecord } from "@/lib/pocketbase/types"
 
 interface DeleteMemberModalProps {
   record: HealthRecord

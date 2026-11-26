@@ -10,7 +10,7 @@ import { AddAccountModal } from "./add-account-modal"
 import { EditAccountModal } from "./edit-account-modal"
 import { DeleteAccountModal } from "./delete-account-modal"
 import { getDigitalAccounts } from "@/app/actions/digital-accounts"
-import type { DigitalAccount } from "@/lib/supabase/database.types"
+import type { DigitalAccount } from "@/lib/pocketbase/types"
 import { useToast } from "@/components/ui/use-toast"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { AlertCircle, RefreshCw } from "lucide-react"
@@ -59,7 +59,7 @@ export function DigitalAccountsClient({ userId }: DigitalAccountsClientProps) {
         const result = await getDigitalAccounts(effectiveUserId)
 
         if (result.success) {
-          setAccounts(result.data || [])
+          setAccounts((result.data || []) as any)
         } else {
           setError(result.error || "Failed to fetch accounts")
           toast({

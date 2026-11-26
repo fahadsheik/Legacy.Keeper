@@ -12,9 +12,10 @@ import { Textarea } from "@/components/ui/textarea"
 import { updateReminder } from "@/app/actions/reminders"
 import { FileUpload } from "@/components/file-upload"
 import { useToast } from "@/components/ui/use-toast"
-import type { Reminder } from "@/lib/supabase/database.types"
+import type { Reminder } from "@/lib/pocketbase/types"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { FileText } from "lucide-react"
+import { FileViewerModal } from "@/components/file-viewer-modal"
 
 interface EditReminderModalProps {
   reminder: Reminder
@@ -25,6 +26,7 @@ interface EditReminderModalProps {
 export function EditReminderModal({ reminder, onClose, onUpdate }: EditReminderModalProps) {
   const [open, setOpen] = useState(true)
   const [isSubmitting, setIsSubmitting] = useState(false)
+  const [viewerUrl, setViewerUrl] = useState<string | null>(null)
   const router = useRouter()
   const { toast } = useToast()
 
@@ -114,6 +116,7 @@ export function EditReminderModal({ reminder, onClose, onUpdate }: EditReminderM
   }
 
   return (
+    <>
     <Dialog open={open} onOpenChange={(open) => !open && handleClose()}>
       <DialogContent className="max-w-[600px] max-h-[90vh] overflow-y-auto">
         <DialogHeader>
@@ -199,6 +202,7 @@ export function EditReminderModal({ reminder, onClose, onUpdate }: EditReminderM
                       target="_blank"
                       rel="noopener noreferrer"
                       className="ml-1 flex items-center gap-1 text-blue-600 hover:underline"
+                      onClick={(e) => { e.preventDefault(); setViewerUrl(reminder.attachment_url!) }}
                     >
                       <FileText className="h-4 w-4" />
                       View Attachment
@@ -226,5 +230,7 @@ export function EditReminderModal({ reminder, onClose, onUpdate }: EditReminderM
         </form>
       </DialogContent>
     </Dialog>
+    {viewerUrl && <FileViewerModal url={viewerUrl} title="Attachment" onClose={() => setViewerUrl(null)} />}
+    </>
   )
 }

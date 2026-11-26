@@ -2,7 +2,7 @@
 
 import type React from "react"
 
-import { useState, useEffect } from "react"
+import { useState } from "react"
 import { useRouter } from "next/navigation"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
@@ -13,9 +13,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { FileUpload } from "@/components/file-upload"
 import { updateHealthRecord } from "@/app/actions/health-records"
 import { useToast } from "@/components/ui/use-toast"
-import type { HealthRecord } from "@/lib/supabase/database.types"
+import type { HealthRecord } from "@/lib/pocketbase/types"
 import { format } from "date-fns"
-import { ensureBucketExists } from "@/lib/supabase/ensure-bucket"
+import { getMaxDobFor18, isAtLeast18, today } from "@/lib/utils/age-validation"
 
 interface EditMemberModalProps {
   record: HealthRecord
@@ -26,32 +26,9 @@ interface EditMemberModalProps {
 export function EditMemberModal({ record, open, onClose }: EditMemberModalProps) {
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [attachmentUrl, setAttachmentUrl] = useState(record.attachment_url || "")
-  const [bucketReady, setBucketReady] = useState(false)
+  const [attachmentFile, setAttachmentFile] = useState<File | null>(null)
   const { toast } = useToast()
   const router = useRouter()
-
-  // Ensure bucket exists when modal opens
-  useEffect(() => {
-    if (open) {
-      const checkBucket = async () => {
-        try {
-          const exists = await ensureBucketExists("user_documents")
-          setBucketReady(exists)
-          if (!exists) {
-            toast({
-              title: "Storage Error",
-              description: "Could not initialize file storage. File uploads may not work.",
-              variant: "destructive",
-            })
-          }
-        } catch (error) {
-          console.error("Error checking bucket:", error)
-          setBucketReady(false)
-        }
-      }
-      checkBucket()
-    }
-  }, [open, toast])
 
   const formatDateForInput = (dateString: string | null) => {
     if (!dateString) return ""
@@ -68,8 +45,16 @@ export function EditMemberModal({ record, open, onClose }: EditMemberModalProps)
 
     try {
       const formData = new FormData(e.currentTarget)
-      if (attachmentUrl) {
-        formData.append("attachmentUrl", attachmentUrl)
+      const dob = formData.get("dob") as string
+      if (dob && !isAtLeast18(dob)) {
+        toast({ title: "Invalid Date of Birth", description: "The person must be at least 18 years old.", variant: "destructive" })
+        setIsSubmitting(false)
+        return
+      }
+      if (attachmentFile) {
+        formData.append("attachmentFile", attachmentFile)
+      } else if (!attachmentUrl && record.attachment_url) {
+        formData.append("removeAttachment", "true")
       }
 
       const result = await updateHealthRecord(record.id, formData)
@@ -120,7 +105,7 @@ export function EditMemberModal({ record, open, onClose }: EditMemberModalProps)
 
             <div className="space-y-2">
               <Label htmlFor="dob">DOB</Label>
-              <Input id="dob" name="dob" type="date" defaultValue={formatDateForInput(record.dob)} />
+              <Input id="dob" name="dob" type="date" defaultValue={formatDateForInput(record.dob)} max={getMaxDobFor18()} min="1900-01-01" />
             </div>
           </div>
 
@@ -191,17 +176,15 @@ export function EditMemberModal({ record, open, onClose }: EditMemberModalProps)
 
           <div className="space-y-2">
             <Label>Medical Records</Label>
-            {record.attachment_url && (
-              <div className="mb-2 text-sm text-blue-600">
-                <a href={record.attachment_url} target="_blank" rel="noopener noreferrer">
-                  View current document
-                </a>
+            {attachmentUrl && !attachmentFile && (
+              <div className="mb-2 flex items-center justify-between rounded-md border p-2">
+                <span className="text-sm text-gray-600 truncate">{attachmentUrl.split("/").pop()}</span>
+                <Button type="button" variant="ghost" size="sm" className="text-red-500 shrink-0" onClick={() => setAttachmentUrl("")}>
+                  Remove
+                </Button>
               </div>
             )}
-            <FileUpload bucket="user_documents" onUploadComplete={handleFileUpload} accept=".pdf,.jpg,.jpeg,.png" />
-            {!bucketReady && (
-              <p className="text-xs text-red-500 mt-1">Storage not available. File uploads may not work.</p>
-            )}
+            <FileUpload onFileChange={setAttachmentFile} accept=".pdf,.jpg,.jpeg,.png" maxSize={10 * 1024 * 1024} />
           </div>
 
           <DialogFooter>

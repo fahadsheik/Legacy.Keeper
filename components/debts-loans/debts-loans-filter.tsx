@@ -5,7 +5,7 @@ import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"
 import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select"
 import { Search, Filter } from "lucide-react"
-import type { DebtLoan } from "@/lib/supabase/database.types"
+import type { DebtLoan } from "@/lib/pocketbase/types"
 
 interface DebtsLoansFilterProps {
   originalData: DebtLoan[]

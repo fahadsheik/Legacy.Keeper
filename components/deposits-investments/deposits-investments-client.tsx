@@ -5,7 +5,7 @@ import { DepositsInvestmentsHeader } from "./deposits-investments-header";
 import { DepositsInvestmentsTabs } from "./deposits-investments-tabs";
 import { DepositsInvestmentsTable } from "./deposits-investments-table";
 import { getDepositsInvestments, getDepositsInvestmentsStats } from "@/app/actions/deposits-investments";
-import type { DepositInvestment } from "@/lib/supabase/database.types";
+import type { DepositInvestment } from "@/lib/pocketbase/types";
 import { Toaster } from "@/components/ui/toaster";
 import { useToast } from "@/components/ui/use-toast";
 
@@ -68,11 +68,11 @@ export default function DepositsInvestmentsClient({ initialDeposits, initialStat
     try {
       const [depositsResponse, statsResponse] = await Promise.all([
         getDepositsInvestments(userId),
-        getDepositsInvestmentsStats(),
+        getDepositsInvestmentsStats(userId),
       ]);
 
       if (depositsResponse.success && depositsResponse.data) {
-        setDepositsInvestments(depositsResponse.data);
+        setDepositsInvestments(depositsResponse.data as any);
       } else {
         toast.toast({
           title: "Error",
@@ -97,7 +97,7 @@ export default function DepositsInvestmentsClient({ initialDeposits, initialStat
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 p-4 sm:p-6">
       <DepositsInvestmentsHeader 
         totalAmount={stats.totalAmount} 
         count={stats.count} 
@@ -105,11 +105,13 @@ export default function DepositsInvestmentsClient({ initialDeposits, initialStat
         depositsInvestments={depositsInvestments}
       />
       <DepositsInvestmentsTabs activeTab={activeTab} onTabChange={handleTabChange} />
-      <DepositsInvestmentsTable
-        depositsInvestments={filteredDepositsInvestments}
-        loading={loading}
-        onRefresh={handleRefresh}
-      />
+      <div id="investments-table">
+        <DepositsInvestmentsTable
+          depositsInvestments={filteredDepositsInvestments}
+          loading={loading}
+          onRefresh={handleRefresh}
+        />
+      </div>
       <Toaster />
     </div>
   );

@@ -5,10 +5,11 @@ import { DocumentsHeader } from "./documents-header"
 import { DocumentsTable } from "./documents-table"
 import { AddDocumentModal } from "./add-document-modal"
 import { EditDocumentModal } from "./edit-document-modal"
-import { DeleteDocumentModal } from "./delete-document-modal"
 import { ViewDocumentModal } from "./view-document-modal"
-import type { Document } from "@/lib/supabase/database.types"
+import type { Document } from "@/lib/pocketbase/types"
 import { useToast } from "@/components/ui/use-toast"
+import { useSuccessModal } from "@/components/providers/success-modal-provider"
+import { deleteDocument } from "@/app/actions/documents"
 
 interface DocumentsClientProps {
   initialDocuments: Document[]
@@ -19,11 +20,11 @@ export function DocumentsClient({ initialDocuments, userId }: DocumentsClientPro
   const [documents, setDocuments] = useState<Document[]>(initialDocuments)
   const [isAddModalOpen, setIsAddModalOpen] = useState(false)
   const [isEditModalOpen, setIsEditModalOpen] = useState(false)
-  const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false)
   const [isViewModalOpen, setIsViewModalOpen] = useState(false)
   const [selectedDocument, setSelectedDocument] = useState<Document | null>(null)
   const [searchQuery, setSearchQuery] = useState("")
   const { toast } = useToast()
+  const { showSuccess, showDeleteConfirm } = useSuccessModal()
 
   const filteredDocuments = documents.filter(
     (doc) =>
@@ -34,45 +35,30 @@ export function DocumentsClient({ initialDocuments, userId }: DocumentsClientPro
   const handleAddDocument = (newDocument: Document) => {
     setDocuments([newDocument, ...documents])
     setIsAddModalOpen(false)
-    toast({
-      title: "Document added",
-      description: "Your document has been added successfully.",
-    })
+    showSuccess("Document Added Successfully")
   }
 
   const handleUpdateDocument = (updatedDocument: Document) => {
     setDocuments(documents.map((doc) => (doc.id === updatedDocument.id ? updatedDocument : doc)))
     setIsEditModalOpen(false)
     setSelectedDocument(null)
-    toast({
-      title: "Document updated",
-      description: "Your document has been updated successfully.",
+    showSuccess("Document Updated Successfully")
+  }
+
+  const openDeleteConfirm = (document: Document) => {
+    showDeleteConfirm(`Are you sure you want to Delete "${document.title}"?`, async () => {
+      try {
+        const result = await deleteDocument({ id: document.id })
+        if (result.success) {
+          setDocuments((prev) => prev.filter((d) => d.id !== document.id))
+          showSuccess("Document Deleted Successfully")
+        } else {
+          toast({ title: "Error", description: result.error || "Failed to delete document.", variant: "destructive" })
+        }
+      } catch {
+        toast({ title: "Error", description: "An unexpected error occurred.", variant: "destructive" })
+      }
     })
-  }
-
-  const handleDeleteDocument = (id: string) => {
-    setDocuments(documents.filter((doc) => doc.id !== id))
-    setIsDeleteModalOpen(false)
-    setSelectedDocument(null)
-    toast({
-      title: "Document deleted",
-      description: "Your document has been deleted successfully.",
-    })
-  }
-
-  const openEditModal = (document: Document) => {
-    setSelectedDocument(document)
-    setIsEditModalOpen(true)
-  }
-
-  const openDeleteModal = (document: Document) => {
-    setSelectedDocument(document)
-    setIsDeleteModalOpen(true)
-  }
-
-  const openViewModal = (document: Document) => {
-    setSelectedDocument(document)
-    setIsViewModalOpen(true)
   }
 
   return (
@@ -86,9 +72,9 @@ export function DocumentsClient({ initialDocuments, userId }: DocumentsClientPro
 
       <DocumentsTable
         documents={filteredDocuments}
-        onEdit={openEditModal}
-        onDelete={openDeleteModal}
-        onView={openViewModal}
+        onEdit={(doc) => { setSelectedDocument(doc); setIsEditModalOpen(true) }}
+        onDelete={openDeleteConfirm}
+        onView={(doc) => { setSelectedDocument(doc); setIsViewModalOpen(true) }}
       />
 
       {isAddModalOpen && (
@@ -103,34 +89,16 @@ export function DocumentsClient({ initialDocuments, userId }: DocumentsClientPro
       {isEditModalOpen && selectedDocument && (
         <EditDocumentModal
           open={isEditModalOpen}
-          onClose={() => {
-            setIsEditModalOpen(false)
-            setSelectedDocument(null)
-          }}
+          onClose={() => { setIsEditModalOpen(false); setSelectedDocument(null) }}
           onUpdate={handleUpdateDocument}
           document={selectedDocument}
-        />
-      )}
-
-      {isDeleteModalOpen && selectedDocument && (
-        <DeleteDocumentModal
-          open={isDeleteModalOpen}
-          onClose={() => {
-            setIsDeleteModalOpen(false)
-            setSelectedDocument(null)
-          }}
-          onDelete={() => handleDeleteDocument(selectedDocument.id)}
-          documentTitle={selectedDocument.title}
         />
       )}
 
       {isViewModalOpen && selectedDocument && (
         <ViewDocumentModal
           open={isViewModalOpen}
-          onClose={() => {
-            setIsViewModalOpen(false)
-            setSelectedDocument(null)
-          }}
+          onClose={() => { setIsViewModalOpen(false); setSelectedDocument(null) }}
           document={selectedDocument}
         />
       )}

@@ -17,7 +17,7 @@ export default function NomineeAccessPage() {
   }
 
   return (
-    <div className="flex min-h-screen bg-white">
+    <div className="flex min-h-screen flex-col md:flex-row bg-white">
       {/* Left side with globe */}
       <div className="hidden md:flex md:w-2/5 bg-gradient-to-br from-blue-900 to-blue-700 relative overflow-hidden">
         {/* <div className="absolute inset-0">
@@ -34,7 +34,7 @@ export default function NomineeAccessPage() {
       </div>
 
       {/* Right side with content */}
-      <div className="w-full md:w-3/5 p-8 flex items-center justify-center">
+      <div className="w-full md:w-3/5 p-4 sm:p-8 flex items-center justify-center">
         <div className="max-w-lg w-full">
           <div className="md:hidden flex justify-center mb-8">
             <div className="text-blue-900 text-2xl font-bold flex items-center">
@@ -52,24 +52,24 @@ export default function NomineeAccessPage() {
             <div className="h-1 bg-blue-900 flex-1"></div>
           </div>
 
-          <h2 className="text-2xl font-bold mb-6">View-Only Access</h2>
+          <h2 className="text-xl sm:text-2xl font-bold mb-6">View-Only Access</h2>
 
           <p className="text-gray-700 mb-6">
             Your role is limited to viewing information. You will not have permission to edit or modify any data.
           </p>
 
-          <h2 className="text-2xl font-bold mb-6">Nomination Capability</h2>
+          <h2 className="text-xl sm:text-2xl font-bold mb-6">Nomination Capability</h2>
 
           <p className="text-gray-700 mb-8">
             You also have the ability to act as a user within the app. This means you can nominate your own trustee and
             nominees for managing your critical information.
           </p>
 
-          <div className="flex justify-between">
-            <Button onClick={handleBack} variant="outline" className="text-blue-900 border-blue-900 px-6 py-2 mr-2">
+          <div className="flex flex-col sm:flex-row justify-between gap-4">
+            <Button onClick={handleBack} variant="outline" className="text-blue-900 border-blue-900 px-6 py-2 h-11 w-full sm:w-auto">
               Back
             </Button>
-            <Button onClick={handleNext} className="bg-blue-900 hover:bg-blue-800 text-white px-6 py-2">
+            <Button onClick={handleNext} className="bg-blue-900 hover:bg-blue-800 text-white px-6 py-2 h-11 w-full sm:w-auto">
               Next
             </Button>
           </div>

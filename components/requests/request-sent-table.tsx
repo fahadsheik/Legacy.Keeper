@@ -14,6 +14,7 @@ import type { RequestData, FilterOptions } from "@/types/request"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { EditRequestModal } from "./edit-request-modal"
 import { toast } from "@/components/ui/use-toast"
+import { useSuccessModal } from "@/components/providers/success-modal-provider"
 
 interface RequestSentTableProps {
   requests: any[]
@@ -31,6 +32,7 @@ export function RequestSentTable({ requests, refreshRequests }: RequestSentTable
   const [activeFilters, setActiveFilters] = useState<string[]>([])
   const [showEditModal, setShowEditModal] = useState(false)
   const [editRequest, setEditRequest] = useState<RequestData | null>(null)
+  const { showSuccess, showDeleteConfirm } = useSuccessModal()
 
   useEffect(() => {
     setRequestsData(requests)
@@ -111,6 +113,19 @@ export function RequestSentTable({ requests, refreshRequests }: RequestSentTable
     setShowEditModal(true)
   }
 
+  const handleDeleteRequest = (request: any) => {
+    showDeleteConfirm("Are you sure you want to Delete this Request?", async () => {
+      try {
+        const pb = (await import("@/lib/pocketbase/client")).getPocketBase()
+        await pb.collection("requests").delete(request.id)
+        setRequestsData((prev) => prev.filter((r) => r.id !== request.id))
+        showSuccess("Request Deleted Successfully")
+      } catch (error: any) {
+        toast({ title: "Error", description: error.message || "Failed to delete request.", variant: "destructive" })
+      }
+    })
+  }
+
   // Handler for saving new request
   const handleSaveRequest = async (newRequest: RequestData) => {
     try {
@@ -140,12 +155,12 @@ export function RequestSentTable({ requests, refreshRequests }: RequestSentTable
       }
       if (res.ok) {
         refreshRequests();
-        toast({
-          title: newRequest.id ? "Request updated" : "Request created",
-          description: newRequest.id
-            ? "Your request has been successfully updated."
-            : "Your request has been successfully created.",
-        });
+        setShowEditModal(false)
+        showSuccess(
+          newRequest.id
+            ? "Request Updated Successfully"
+            : "Request Sent Successfully to the App User"
+        )
       } else {
         const data = await res.json();
         toast({
@@ -240,7 +255,7 @@ export function RequestSentTable({ requests, refreshRequests }: RequestSentTable
                     <Button variant="ghost" size="icon" onClick={() => handleEditRequest(request)}>
                       <Pencil className="h-4 w-4" />
                     </Button>
-                    <Button variant="ghost" size="icon">
+                    <Button variant="ghost" size="icon" className="text-red-500" onClick={() => handleDeleteRequest(request)}>
                       <Trash2 className="h-4 w-4" />
                     </Button>
                   </td>

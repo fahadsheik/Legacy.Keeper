@@ -3,11 +3,12 @@
 import { useState } from "react"
 import { Card, CardContent, CardFooter } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
-import { Trash2, Download, Calendar, User, Users, Eye, Pencil } from "lucide-react"
+import { Trash2, Download, Calendar, Eye, Pencil } from "lucide-react"
 import { formatDistanceToNow } from "date-fns"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog"
 import { useToast } from "@/components/ui/use-toast"
 import { EditMessageModal } from "./edit-message-modal"
+import { FileViewerModal } from "@/components/file-viewer-modal"
 
 interface MessageCardProps {
   message: any
@@ -15,21 +16,16 @@ interface MessageCardProps {
 }
 
 export function MessageCard({ message, onDelete }: MessageCardProps) {
-  const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false)
   const [isViewAttachmentOpen, setIsViewAttachmentOpen] = useState(false)
   const [isViewModalOpen, setIsViewModalOpen] = useState(false)
   const [isEditModalOpen, setIsEditModalOpen] = useState(false)
   const [msg, setMsg] = useState(message)
+  const [viewerUrl, setViewerUrl] = useState<string | null>(null)
+  const [viewerTitle, setViewerTitle] = useState("")
   const { toast } = useToast()
-
-  const handleDelete = () => {
-    onDelete()
-    setIsDeleteDialogOpen(false)
-  }
 
   const handleDownload = () => {
     if (msg.attachment_url) {
-      // Create a temporary anchor element
       const link = document.createElement("a")
       link.href = msg.attachment_url
       link.target = "_blank"
@@ -43,6 +39,13 @@ export function MessageCard({ message, onDelete }: MessageCardProps) {
         description: "No attachment available to download",
         variant: "destructive",
       })
+    }
+  }
+
+  const handleViewAttachment = () => {
+    if (msg.attachment_url) {
+      setViewerUrl(msg.attachment_url)
+      setViewerTitle("Message Attachment")
     }
   }
 
@@ -78,7 +81,7 @@ export function MessageCard({ message, onDelete }: MessageCardProps) {
               <Button variant="ghost" size="icon" aria-label="Edit" onClick={() => setIsEditModalOpen(true)}>
                 <Pencil className="h-4 w-4 text-gray-500" />
               </Button>
-              <Button variant="ghost" size="icon" aria-label="Delete" onClick={() => setIsDeleteDialogOpen(true)}>
+              <Button variant="ghost" size="icon" aria-label="Delete" onClick={onDelete}>
                 <Trash2 className="h-4 w-4 text-red-500" />
               </Button>
             </div>
@@ -105,7 +108,8 @@ export function MessageCard({ message, onDelete }: MessageCardProps) {
           <CardFooter className="border-t pt-4 flex justify-between">
             <div className="text-sm text-gray-500">Attachment available</div>
             <div className="flex space-x-2">
-              <Button variant="outline" size="sm" onClick={() => setIsViewAttachmentOpen(true)}>
+              <Button variant="outline" size="sm" onClick={handleViewAttachment}>
+                <Eye className="h-4 w-4 mr-1" />
                 View
               </Button>
               <Button variant="outline" size="sm" onClick={handleDownload}>
@@ -172,57 +176,13 @@ export function MessageCard({ message, onDelete }: MessageCardProps) {
         onMessageUpdated={(updated) => setMsg((prev: any) => ({ ...prev, ...updated }))}
       />
 
-      {/* Delete Confirmation Dialog */}
-      <Dialog open={isDeleteDialogOpen} onOpenChange={setIsDeleteDialogOpen}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Delete Message</DialogTitle>
-          </DialogHeader>
-          <p>Are you sure you want to delete this message? This action cannot be undone.</p>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setIsDeleteDialogOpen(false)}>
-              Cancel
-            </Button>
-            <Button variant="destructive" onClick={handleDelete}>
-              Delete
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      {/* View Attachment Dialog */}
-      {msg.attachment_url && (
-        <Dialog open={isViewAttachmentOpen} onOpenChange={setIsViewAttachmentOpen}>
-          <DialogContent className="max-w-4xl">
-            <DialogHeader>
-              <DialogTitle>Attachment</DialogTitle>
-            </DialogHeader>
-            <div className="mt-4 max-h-[70vh] overflow-auto">
-              {msg.attachment_url.match(/\.(jpeg|jpg|gif|png)$/i) ? (
-                <img
-                  src={msg.attachment_url || "/placeholder.svg"}
-                  alt="Attachment"
-                  className="max-w-full h-auto mx-auto"
-                />
-              ) : msg.attachment_url.match(/\.(pdf)$/i) ? (
-                <iframe src={msg.attachment_url} className="w-full h-[60vh]" title="PDF Viewer" />
-              ) : (
-                <div className="text-center py-8">
-                  <p>This file type cannot be previewed.</p>
-                  <Button className="mt-4" onClick={handleDownload}>
-                    Download File
-                  </Button>
-                </div>
-              )}
-            </div>
-            <DialogFooter>
-              <Button variant="outline" onClick={() => setIsViewAttachmentOpen(false)}>
-                Close
-              </Button>
-              <Button onClick={handleDownload}>Download</Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
+      {/* File Viewer Modal */}
+      {viewerUrl && (
+        <FileViewerModal
+          url={viewerUrl}
+          title={viewerTitle}
+          onClose={() => setViewerUrl(null)}
+        />
       )}
     </>
   )

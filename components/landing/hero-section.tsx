@@ -86,12 +86,12 @@ export function HeroSection() {
     <section className="w-full py-12 md:py-16 bg-blue-50/50 rounded-3xl overflow-hidden">
       <div className="container px-4 md:px-6 relative">
         <div
-          className="w-full h-full bg-cover bg-center rounded-3xl p-8 md:p-12 lg:p-16"
+          className="w-full h-full bg-cover bg-center rounded-3xl p-4 sm:p-8 md:p-12 lg:p-16"
           style={{
             backgroundImage: `url('${backgroundImage}')`,
             backgroundSize: "cover",
             backgroundPosition: "center",
-            minHeight: "600px",
+            minHeight: "400px",
           }}
         >
           {isLoading ? (
@@ -103,35 +103,35 @@ export function HeroSection() {
               <p className="text-red-500">{error}</p>
             </div>
           ) : (
-            <>
+            <div className="flex flex-col justify-between h-full min-h-[350px]">
               {heroData?.Title && (
                 <div className="max-w-2xl mb-8">
-                  <h1 className="text-3xl md:text-4xl lg:text-5xl font-bold text-white drop-shadow-md">
+                  <h1 className="text-3xl sm:text-4xl lg:text-5xl font-bold text-white drop-shadow-md">
                     {heroData.Title}
                   </h1>
                   {heroData.Subtitle && (
-                    <p className="mt-4 text-lg text-white drop-shadow-md">
+                    <p className="mt-4 text-base sm:text-lg text-white drop-shadow-md">
                       {heroData.Subtitle}
                     </p>
                   )}
                 </div>
               )}
-              <div className="absolute bottom-12 left-12 md:left-16 flex flex-col sm:flex-row gap-4 z-10">
-                <Link href={primaryButtonLink}>
-                  <Button className="bg-blue-900 hover:bg-blue-800 text-white rounded-md px-6 py-6 text-base font-medium">
+              <div className="flex flex-col sm:flex-row gap-4 mt-auto">
+                <Link href={primaryButtonLink} className="w-full sm:w-auto">
+                  <Button className="w-full sm:w-auto bg-blue-900 hover:bg-blue-800 text-white rounded-md px-6 py-3 sm:py-6 text-base font-medium min-h-[44px]">
                     {primaryButtonText}
                   </Button>
                 </Link>
-                <Link href={secondaryButtonLink}>
+                <Link href={secondaryButtonLink} className="w-full sm:w-auto">
                   <Button
                     variant="outline"
-                    className="bg-white border-gray-300 text-gray-700 rounded-md px-6 py-6 text-base font-medium"
+                    className="w-full sm:w-auto bg-white border-gray-300 text-gray-700 rounded-md px-6 py-3 sm:py-6 text-base font-medium min-h-[44px]"
                   >
                     {secondaryButtonText}
                   </Button>
                 </Link>
               </div>
-            </>
+            </div>
           )}
         </div>
       </div>

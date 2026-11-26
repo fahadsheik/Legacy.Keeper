@@ -1,7 +1,7 @@
 "use client";
 
-import React, { createContext, useContext, useState, useEffect, ReactNode } from "react";
-import { createClient } from "@/lib/supabase/client"
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef, ReactNode } from "react";
+import { getPocketBase } from "@/lib/pocketbase/client"
 
 export type CurrentRole = {
   id: string;
@@ -32,31 +32,40 @@ export function useRole() {
   return ctx;
 }
 
-export function RoleProvider({ children }: { children: ReactNode }) {
-  const [currentRole, setCurrentRoleState] = useState<CurrentRole | null>(null);
+export function RoleProvider({ children, initialRole }: { children: ReactNode; initialRole?: CurrentRole | null }) {
+  // Use initialRole if provided, otherwise default to "user"
+  const [currentRole, setCurrentRoleState] = useState<CurrentRole | null>(
+    initialRole ?? { id: "user", name: "user" }
+  );
   const [currentUserEmail, setCurrentUserEmail] = useState<string | null>(null);
+  const isInitialized = useRef(false);
 
-  // Clean up session storage on unmount
+  // On mount: if initialRole was provided (e.g. nominee public page), skip session validation
   useEffect(() => {
-    return () => {
-      sessionStorage.removeItem("currentRole");
-      sessionStorage.removeItem("currentRoleUser");
-    };
-  }, []);
+    if (initialRole !== undefined || isInitialized.current) return; // role is externally controlled, don't override
+    isInitialized.current = true;
 
-  // On mount or when user changes, validate or reset role
-  useEffect(() => {
     async function validateOrResetRole() {
-      const supabase = createClient();
-      const { data: userData } = await supabase.auth.getUser();
-      const userEmail = userData?.user?.email || null;
+      const pb = getPocketBase();
+
+      // Restore auth from cookie if not already loaded
+      if (!pb.authStore.isValid || !pb.authStore.model) {
+        try {
+          const match = document.cookie.match(/(?:^|;\s*)pb_auth=([^;]*)/)
+          if (match) {
+            const parsed = JSON.parse(decodeURIComponent(match[1]))
+            if (parsed?.token && parsed?.record) {
+              pb.authStore.save(parsed.token, parsed.record)
+            }
+          }
+        } catch {}
+      }
+
+      const userEmail = pb.authStore.isValid && pb.authStore.model ? (pb.authStore.model as any).email : null;
       setCurrentUserEmail(userEmail);
 
       if (!userEmail) {
-        // User is logged out, clear everything
         setCurrentRoleState(null);
-        sessionStorage.removeItem("currentRole");
-        sessionStorage.removeItem("currentRoleUser");
         return;
       }
 
@@ -67,29 +76,28 @@ export function RoleProvider({ children }: { children: ReactNode }) {
         try {
           setCurrentRoleState(JSON.parse(storedRole));
         } catch {
-          // If stored role is invalid, reset to default
           setCurrentRoleState({ id: "user", name: "user" });
           sessionStorage.setItem("currentRole", JSON.stringify({ id: "user", name: "user" }));
           sessionStorage.setItem("currentRoleUser", userEmail);
         }
       } else {
-        // New user or no stored role, default to user
         setCurrentRoleState({ id: "user", name: "user" });
         sessionStorage.setItem("currentRole", JSON.stringify({ id: "user", name: "user" }));
         sessionStorage.setItem("currentRoleUser", userEmail);
       }
     }
     validateOrResetRole();
-  }, []);
+  }, [initialRole]);
 
+  // Only update sessionStorage when role actually changes
   useEffect(() => {
-    if (currentRole && currentUserEmail) {
+    if (currentRole && currentUserEmail && isInitialized.current) {
       sessionStorage.setItem("currentRole", JSON.stringify(currentRole));
       sessionStorage.setItem("currentRoleUser", currentUserEmail);
     }
   }, [currentRole, currentUserEmail]);
 
-  const setCurrentRole = (role: CurrentRole | null) => {
+  const setCurrentRole = useCallback((role: CurrentRole | null) => {
     setCurrentRoleState(role);
     if (role && currentUserEmail) {
       sessionStorage.setItem("currentRole", JSON.stringify(role));
@@ -98,7 +106,7 @@ export function RoleProvider({ children }: { children: ReactNode }) {
       sessionStorage.removeItem("currentRole");
       sessionStorage.removeItem("currentRoleUser");
     }
-  };
+  }, [currentUserEmail]);
 
   return (
     <RoleContext.Provider value={{ currentRole, setCurrentRole }}>

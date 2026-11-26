@@ -1,6 +1,6 @@
 import Link from "next/link"
 import { ChevronRight } from "lucide-react"
-import type { Tables } from "@/lib/supabase/database.types"
+import type { Tables } from "@/lib/pocketbase/types"
 
 interface RequestsHeaderProps {
   userData: Tables<"users"> | null

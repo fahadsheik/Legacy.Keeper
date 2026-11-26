@@ -1,9 +1,10 @@
 "use client"
 
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog"
+import { useState } from "react"
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
-import type { Document } from "@/lib/supabase/database.types"
-import { FileText, Download } from "lucide-react"
+import type { Document } from "@/lib/pocketbase/types"
+import { FileViewerModal } from "@/components/file-viewer-modal"
 
 interface ViewDocumentModalProps {
   open: boolean
@@ -12,82 +13,77 @@ interface ViewDocumentModalProps {
 }
 
 export function ViewDocumentModal({ open, onClose, document }: ViewDocumentModalProps) {
-  const handleDownload = () => {
-    if (document.attachment_url) {
-      window.open(document.attachment_url, "_blank")
-    }
-  }
-
-  const renderDocumentPreview = () => {
-    if (!document.attachment_url) {
-      return (
-        <div className="flex flex-col items-center justify-center h-64 bg-gray-100 rounded-md">
-          <FileText className="h-16 w-16 text-gray-400" />
-          <p className="mt-4 text-gray-500">No attachment available</p>
-        </div>
-      )
-    }
-
-    const fileExtension = document.attachment_url.split(".").pop()?.toLowerCase()
-
-    if (fileExtension === "pdf") {
-      return <iframe src={document.attachment_url} className="w-full h-96 border rounded-md" title={document.title} />
-    } else if (["jpg", "jpeg", "png", "gif"].includes(fileExtension || "")) {
-      return (
-        <div className="flex justify-center">
-          <img
-            src={document.attachment_url || "/placeholder.svg"}
-            alt={document.title}
-            className="max-h-96 max-w-full object-contain rounded-md"
-          />
-        </div>
-      )
-    } else {
-      return (
-        <div className="flex flex-col items-center justify-center h-64 bg-gray-100 rounded-md">
-          <FileText className="h-16 w-16 text-gray-400" />
-          <p className="mt-4 text-gray-500">Preview not available</p>
-          <Button variant="outline" className="mt-4" onClick={handleDownload}>
-            <Download className="mr-2 h-4 w-4" /> Download File
-          </Button>
-        </div>
-      )
-    }
-  }
+  const [viewerUrl, setViewerUrl] = useState<string | null>(null)
 
   return (
-    <Dialog open={open} onOpenChange={onClose}>
-      <DialogContent className="sm:max-w-[700px]">
-        <DialogHeader>
-          <DialogTitle>{document.title}</DialogTitle>
-        </DialogHeader>
-        <div className="py-4 space-y-4">
-          {document.description && (
-            <div>
-              <h3 className="text-sm font-medium">Description:</h3>
-              <p className="text-sm text-gray-500 mt-1">{document.description}</p>
+    <>
+      <Dialog open={open} onOpenChange={onClose}>
+        <DialogContent className="sm:max-w-[780px] p-0 overflow-hidden rounded-2xl">
+          <DialogHeader className="px-8 pt-7 pb-4 border-b">
+            <DialogTitle className="text-xl font-bold text-gray-900">View Document</DialogTitle>
+          </DialogHeader>
+
+          <div className="px-8 py-6 grid grid-cols-2 gap-x-8 gap-y-5">
+            <div className="flex flex-col gap-1.5">
+              <label className="text-sm font-semibold text-gray-800">Document Title</label>
+              <input
+                readOnly
+                value={document.title || ""}
+                className="w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-sm text-gray-600 outline-none"
+              />
             </div>
-          )}
-          <div>
-            <h3 className="text-sm font-medium">Document Type:</h3>
-            <p className="text-sm text-gray-500 mt-1">{document.document_type}</p>
+
+            <div className="flex flex-col gap-1.5">
+              <label className="text-sm font-semibold text-gray-800">Document Category</label>
+              <input
+                readOnly
+                value={document.document_type || ""}
+                className="w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-sm text-gray-600 outline-none"
+              />
+            </div>
+
+            <div className="flex flex-col gap-1.5">
+              <label className="text-sm font-semibold text-gray-800">Description</label>
+              <textarea
+                readOnly
+                value={document.description || ""}
+                rows={5}
+                className="w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-sm text-gray-600 outline-none resize-none"
+              />
+            </div>
+
+            <div className="flex flex-col gap-1.5">
+              <label className="text-sm font-semibold text-gray-800">Attach Documents</label>
+              <div className="w-full h-[130px] rounded-md border-2 border-dashed border-blue-300 bg-blue-50 flex items-center justify-center overflow-hidden">
+                {document.attachment_url ? (
+                  <button
+                    type="button"
+                    onClick={() => setViewerUrl(document.attachment_url!)}
+                    className="flex flex-col items-center gap-2 text-blue-600 hover:underline text-sm"
+                  >
+                    <svg xmlns="http://www.w3.org/2000/svg" className="h-10 w-10 text-blue-400" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" /></svg>
+                    View Attachment
+                  </button>
+                ) : (
+                  <div className="flex flex-col items-center gap-2 text-gray-400">
+                    <svg xmlns="http://www.w3.org/2000/svg" className="h-10 w-10" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" /></svg>
+                    <span className="text-xs">No attachment</span>
+                  </div>
+                )}
+              </div>
+            </div>
           </div>
-          <div>
-            <h3 className="text-sm font-medium">Document Preview:</h3>
-            <div className="mt-2">{renderDocumentPreview()}</div>
+
+          <div className="border-t px-8 py-5 flex justify-end gap-3">
+            <Button variant="outline" onClick={onClose} className="px-8 rounded-lg">Cancel</Button>
+            <Button onClick={onClose} className="px-8 rounded-lg bg-[#0a2642] hover:bg-[#0d3057] text-white">Save</Button>
           </div>
-        </div>
-        <DialogFooter>
-          {document.attachment_url && (
-            <Button type="button" variant="outline" onClick={handleDownload}>
-              <Download className="mr-2 h-4 w-4" /> Download
-            </Button>
-          )}
-          <Button type="button" onClick={onClose}>
-            Close
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+        </DialogContent>
+      </Dialog>
+
+      {viewerUrl && (
+        <FileViewerModal url={viewerUrl} title={document.title || "Document"} onClose={() => setViewerUrl(null)} />
+      )}
+    </>
   )
 }

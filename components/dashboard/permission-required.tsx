@@ -3,12 +3,14 @@ import React, { useState } from "react";
 import Image from "next/image";
 import { Button } from "@/components/ui/button";
 
+// Permission Required component for nominee access requests
 interface PermissionRequiredProps {
   missingSections: string[];
   onRequest?: (sections: string[], message: string) => void;
+  loading?: boolean;
 }
 
-export default function PermissionRequired({ missingSections, onRequest }: PermissionRequiredProps) {
+export default function PermissionRequired({ missingSections, onRequest, loading = false }: PermissionRequiredProps) {
   const hasAllAccess = missingSections.length === 0;
   const [selectedSections, setSelectedSections] = useState<string[]>(missingSections);
   const [message, setMessage] = useState("");
@@ -79,9 +81,9 @@ export default function PermissionRequired({ missingSections, onRequest }: Permi
             <Button
               className="w-full mt-2"
               onClick={handleRequest}
-              disabled={selectedSections.length === 0}
+              disabled={selectedSections.length === 0 || loading}
             >
-              Request Access
+              {loading ? "Sending Request..." : "Request Access"}
             </Button>
           </>
         )}

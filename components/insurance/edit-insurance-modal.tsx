@@ -9,49 +9,29 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
-import { Calendar } from "@/components/ui/calendar"
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
-import { CalendarIcon, PencilIcon, X } from "lucide-react"
-import { format } from "date-fns"
-import { cn } from "@/lib/utils"
+import { PencilIcon, X } from "lucide-react"
 import { FileUpload } from "@/components/file-upload"
 import { getInsuranceById, updateInsurance } from "@/app/actions/insurance"
 import { useToast } from "@/components/ui/use-toast"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import type { Insurance } from "@/lib/supabase/database.types"
-import { ensureBucketExists } from "@/lib/supabase/ensure-bucket"
+import type { Insurance } from "@/lib/pocketbase/types"
+import { isFutureDate } from "@/lib/utils/age-validation"
 
 export function EditInsuranceModal({ id }: { id: string }) {
   const [open, setOpen] = useState(false)
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [isLoading, setIsLoading] = useState(false)
   const [insurance, setInsurance] = useState<Insurance | null>(null)
-  const [date, setDate] = useState<Date>()
+  const [date, setDate] = useState<string>('')
   const [attachmentUrl, setAttachmentUrl] = useState<string | null>(null)
-  const [bucketReady, setBucketReady] = useState(false)
+  const [attachmentFile, setAttachmentFile] = useState<File | null>(null)
   const { toast } = useToast()
 
   useEffect(() => {
     if (open) {
       loadInsurance()
-
-      // Check if bucket exists
-      if (!bucketReady) {
-        const checkBucket = async () => {
-          const exists = await ensureBucketExists("insurance")
-          setBucketReady(exists)
-          if (!exists) {
-            toast({
-              title: "Storage Error",
-              description: "Could not initialize storage. File uploads may not work.",
-              variant: "destructive",
-            })
-          }
-        }
-        checkBucket()
-      }
     }
-  }, [open, bucketReady, toast])
+  }, [open])
 
   const loadInsurance = async () => {
     setIsLoading(true)
@@ -69,7 +49,7 @@ export function EditInsuranceModal({ id }: { id: string }) {
 
       setInsurance(data)
       if (data.date) {
-        setDate(new Date(data.date))
+        setDate(new Date(data.date).toISOString().split('T')[0])
       }
       setAttachmentUrl(data.attachment_url)
     } catch (error) {
@@ -92,12 +72,14 @@ export function EditInsuranceModal({ id }: { id: string }) {
     formData.append("id", id)
 
     // Add the date in ISO format
-    if (date) {
-      formData.set("date", date.toISOString().split("T")[0])
-    }
+    formData.set("date", date)
 
-    // Add the attachment URL if available
-    if (attachmentUrl) {
+    // Pass file for upload in the action
+    if (attachmentFile) {
+      formData.set("attachmentFile", attachmentFile)
+    } else if (!attachmentUrl) {
+      formData.set("removeAttachmentUrl", "true")
+    } else {
       formData.set("attachmentUrl", attachmentUrl)
     }
 
@@ -128,8 +110,8 @@ export function EditInsuranceModal({ id }: { id: string }) {
     }
   }
 
-  const handleFileUpload = (url: string) => {
-    setAttachmentUrl(url)
+  const handleFileUpload = (file: File | null) => {
+    setAttachmentFile(file)
   }
 
   return (
@@ -172,21 +154,14 @@ export function EditInsuranceModal({ id }: { id: string }) {
               </div>
 
               <div className="space-y-2">
-                <Label>Insurance Date</Label>
-                <Popover>
-                  <PopoverTrigger asChild>
-                    <Button
-                      variant="outline"
-                      className={cn("w-full justify-start text-left font-normal", !date && "text-muted-foreground")}
-                    >
-                      <CalendarIcon className="mr-2 h-4 w-4" />
-                      {date ? format(date, "PPP") : "Select date"}
-                    </Button>
-                  </PopoverTrigger>
-                  <PopoverContent className="w-auto p-0">
-                    <Calendar mode="single" selected={date} onSelect={setDate} initialFocus />
-                  </PopoverContent>
-                </Popover>
+                <Label htmlFor="date">Insurance Date</Label>
+                <Input
+                  id="date"
+                  type="date"
+                  value={date}
+                  onChange={(e) => setDate(e.target.value)}
+                  max={new Date().toISOString().split('T')[0]}
+                />
               </div>
 
               <div className="space-y-2">
@@ -226,7 +201,14 @@ export function EditInsuranceModal({ id }: { id: string }) {
               <div className="space-y-2">
                 <Label>Attachment</Label>
                 <div className="border rounded-md p-3">
-                  {attachmentUrl ? (
+                  {attachmentFile ? (
+                    <div className="flex items-center justify-between">
+                      <span className="text-sm truncate max-w-[300px]">{attachmentFile.name}</span>
+                      <Button type="button" variant="ghost" size="sm" onClick={() => setAttachmentFile(null)}>
+                        <X className="h-4 w-4" />
+                      </Button>
+                    </div>
+                  ) : attachmentUrl ? (
                     <div className="flex items-center justify-between">
                       <span className="text-sm truncate max-w-[300px]">{attachmentUrl.split("/").pop()}</span>
                       <Button type="button" variant="ghost" size="sm" onClick={() => setAttachmentUrl(null)}>
@@ -236,7 +218,7 @@ export function EditInsuranceModal({ id }: { id: string }) {
                   ) : (
                     <FileUpload
                       bucket="insurance"
-                      onUploadComplete={handleFileUpload}
+                      onFileChange={handleFileUpload}
                       accept=".pdf,.jpg,.jpeg,.png"
                     />
                   )}

@@ -1,78 +1,74 @@
 "use server"
 
-import { createServerClient } from "@/lib/supabase/server"
-import { createAdminClient } from "@/lib/supabase/admin"
 import { revalidatePath } from "next/cache"
-import { v4 as uuidv4 } from "uuid"
-import { uploadFile } from "@/app/actions/upload"
+import { getAuthenticatedPocketBase } from "@/lib/pocketbase/client"
+import { getUserFromCookie } from "@/lib/pocketbase/auth"
+import { sendMail } from "@/lib/mailer"
 
-// Server-side function to ensure bucket exists
-async function ensureServerBucketExists(bucketName: string): Promise<boolean> {
+async function notifyNomineesAboutDocument(userId: string, documentTitle: string, action: "added" | "updated") {
   try {
-    const adminClient = createAdminClient()
+    const pb = await getAuthenticatedPocketBase()
     
-    // Check if bucket exists
-    const { data: buckets, error: bucketsError } = await adminClient.storage.listBuckets()
-    if (bucketsError) {
-      console.error("Error checking buckets:", bucketsError)
-      return false
-    }
+    // Get user info
+    const user = await pb.collection("users").getOne(userId)
+    const userName = user.name || user.email || "A user"
     
-    // If bucket exists, return true
-    if (buckets?.some((bucket) => bucket.name === bucketName)) {
-      return true
-    }
-    
-    // Create bucket if it doesn't exist
-    const { error: createError } = await adminClient.storage.createBucket(bucketName, {
-      public: false,
-      fileSizeLimit: 10485760, // 10MB
+    // Get all accepted nominees for this user
+    const nominees = await pb.collection("nominees").getFullList({
+      filter: `user_id = "${userId}" && status = "accepted"`,
     })
     
-    if (createError) {
-      console.error("Error creating bucket:", createError)
-      return false
-    }
-
-    // Set up RLS policies for the bucket
-    try {
-      await adminClient.rpc('create_policy', {
-        policy_name: 'Users can view their own documents',
-        table_name: 'storage.objects',
-        operation: 'SELECT',
-        using_expression: `bucket_id = '${bucketName}' AND auth.uid()::text = (storage.foldername(name))[1]`
-      })
-
-      await adminClient.rpc('create_policy', {
-        policy_name: 'Users can upload their own documents',
-        table_name: 'storage.objects',
-        operation: 'INSERT',
-        check_expression: `bucket_id = '${bucketName}' AND auth.uid()::text = (storage.foldername(name))[1]`
-      })
-
-      await adminClient.rpc('create_policy', {
-        policy_name: 'Users can update their own documents',
-        table_name: 'storage.objects',
-        operation: 'UPDATE',
-        using_expression: `bucket_id = '${bucketName}' AND auth.uid()::text = (storage.foldername(name))[1]`
-      })
-
-      await adminClient.rpc('create_policy', {
-        policy_name: 'Users can delete their own documents',
-        table_name: 'storage.objects',
-        operation: 'DELETE',
-        using_expression: `bucket_id = '${bucketName}' AND auth.uid()::text = (storage.foldername(name))[1]`
-      })
-    } catch (policyError) {
-      console.error("Error setting up bucket policies:", policyError)
-      // Continue even if policy setup fails
-    }
+    if (nominees.length === 0) return
     
-    return true
+    const appUrl = process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000"
+    const documentsUrl = `${appUrl}/dashboard/documents`
+    
+    // Send email to each nominee
+    for (const nominee of nominees) {
+      try {
+        await sendMail({
+          to: nominee.email,
+          subject: `${userName} has ${action} a document on Legacy Keeper`,
+          html: `
+            <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
+              <h2 style="color: #0a2642;">Document ${action === "added" ? "Added" : "Updated"}</h2>
+              <p>Hi ${nominee.name},</p>
+              <p>${userName} has ${action} a document titled "<strong>${documentTitle}</strong>" on Legacy Keeper.</p>
+              <p>You can view this document in your nominee dashboard.</p>
+              <div style="margin: 30px 0;">
+                <a href="${documentsUrl}" style="background-color: #0a2642; color: white; padding: 12px 24px; text-decoration: none; border-radius: 5px; display: inline-block;">
+                  View Documents
+                </a>
+              </div>
+              <p style="color: #666; font-size: 14px;">
+                This is an automated notification from Legacy Keeper.
+              </p>
+            </div>
+          `,
+          text: `Hi ${nominee.name}, ${userName} has ${action} a document titled "${documentTitle}" on Legacy Keeper. View it here: ${documentsUrl}`,
+        })
+      } catch (emailError) {
+        console.error(`Failed to send email to nominee ${nominee.email}:`, emailError)
+        // Continue with other nominees even if one fails
+      }
+    }
   } catch (error) {
-    console.error(`Error ensuring ${bucketName} bucket exists:`, error)
-    return false
+    console.error("Error notifying nominees about document:", error)
+    // Non-fatal error, don't throw
   }
+}
+
+async function uploadToUserFiles(file: File, userId: string): Promise<string | null> {
+  const pb = await getAuthenticatedPocketBase()
+  const fd = new FormData()
+  fd.append("user_id", userId)
+  fd.append("file", file, file.name)
+  const record = await pb.collection("user_files").create(fd)
+  const rawFile = record.file
+  const filename = Array.isArray(rawFile) ? rawFile[0] : rawFile
+  if (!filename) return null
+  const pbUrl = (process.env.NEXT_PUBLIC_POCKETBASE_URL ?? "http://127.0.0.1:8090").replace(/\/$/, "")
+  return `${pbUrl}/api/files/${record.collectionId}/${record.id}/${encodeURIComponent(filename)}`
 }
 
 export async function addDocument({
@@ -81,63 +77,57 @@ export async function addDocument({
   description,
   documentType,
   file,
+  nomineeAccess = "immediate",
+  accessDate = null,
 }: {
   userId: string
   title: string
   description: string
   documentType: string
   file: File | null
+  nomineeAccess?: string
+  accessDate?: string | null
 }) {
   try {
-    const supabase = createServerClient()
-    const documentId = uuidv4()
-    let attachmentUrl = null
+    const pb = await getAuthenticatedPocketBase()
+    const user = await getUserFromCookie()
+    if (!user) return { success: false, error: "Not authenticated" }
 
-    // If there's a file, upload it
+    const uid = userId || user.id
+
+    // Upload file to user_files first, get back a real URL
+    let attachmentUrl: string | null = null
     if (file) {
-      // Assume the bucket already exists
-      // Generate a unique file path
-      const fileExt = file.name.split(".").pop()
-      const filePath = `${userId}/${documentId}.${fileExt}`
-
-      // Convert file to ArrayBuffer for server upload
-      const arrayBuffer = await file.arrayBuffer()
-
-      // Upload the file
-      const result = await uploadFile("documents", filePath, arrayBuffer, file.type)
-
-      if (!result.success || !result.url) {
-        throw new Error(result.error || "Failed to upload file")
-      }
-
-      attachmentUrl = result.url
+      attachmentUrl = await uploadToUserFiles(file, uid)
     }
 
-    // Insert the document record
-    const { error, data } = await supabase
-      .from("documents")
-      .insert({
-        id: documentId,
-        user_id: userId,
-        title,
-        description: description || null,
-        document_type: documentType,
-        attachment_url: attachmentUrl,
-        created_at: new Date().toISOString(),
-        updated_at: new Date().toISOString(),
-      })
-      .select()
-      .single()
+    const record = await pb.collection("documents").create({
+      user_id: uid,
+      title,
+      description: description || null,
+      document_type: documentType,
+      attachment_url: attachmentUrl,
+      nominee_access: nomineeAccess,
+      access_date: accessDate,
+    })
 
-    if (error) {
-      throw new Error(`Error inserting document: ${error.message}`)
+    // Send email notification to nominees if access is immediate
+    if (nomineeAccess === "immediate") {
+      await notifyNomineesAboutDocument(uid, title, "added")
     }
 
     revalidatePath("/dashboard/documents")
-    return { success: true, data }
-  } catch (error) {
-    console.error("Error adding document:", error)
-    return { success: false, error: (error as Error).message }
+    return {
+      success: true,
+      data: {
+        ...record,
+        created_at: record.created_at ?? record.created,
+        updated_at: record.updated_at ?? record.updated,
+        attachment_url: attachmentUrl,
+      },
+    }
+  } catch (e: any) {
+    return { success: false, error: e.message ?? "Failed to add document" }
   }
 }
 
@@ -148,6 +138,8 @@ export async function updateDocument({
   documentType,
   file,
   removeAttachment = false,
+  nomineeAccess,
+  accessDate,
 }: {
   id: string
   title: string
@@ -155,129 +147,71 @@ export async function updateDocument({
   documentType: string
   file: File | null
   removeAttachment?: boolean
+  nomineeAccess?: string
+  accessDate?: string | null
 }) {
   try {
-    const supabase = createServerClient()
+    const pb = await getAuthenticatedPocketBase()
+    const user = await getUserFromCookie()
+    if (!user) return { success: false, error: "Not authenticated" }
 
-    // Get the current document to check if we need to update the file
-    const { data: existingDocument, error: fetchError } = await supabase
-      .from("documents")
-      .select("*")
-      .eq("id", id)
-      .single()
+    // Get the existing document to check for changes
+    const existingDoc = await pb.collection("documents").getOne(id)
+    const previousAccess = existingDoc.nominee_access
 
-    if (fetchError) {
-      throw new Error(`Error fetching document: ${fetchError.message}`)
-    }
-
-    let attachmentUrl = existingDocument.attachment_url
-
-    // Remove attachment if requested
-    if (removeAttachment && attachmentUrl) {
-      const filePath = attachmentUrl.split("/").pop()
-      if (filePath) {
-        const { error: deleteFileError } = await supabase.storage
-          .from("documents")
-          .remove([`${existingDocument.user_id}/${filePath}`])
-        if (deleteFileError) {
-          console.error("Error deleting file:", deleteFileError)
-        }
-      }
+    // Upload new file if provided
+    let attachmentUrl: string | null | undefined = undefined
+    if (file) {
+      attachmentUrl = await uploadToUserFiles(file, user.id)
+    } else if (removeAttachment) {
       attachmentUrl = null
     }
 
-    // If there's a new file, upload it
-    if (file) {
-      const bucketExists = await ensureServerBucketExists("documents")
-      if (!bucketExists) {
-        throw new Error("Failed to ensure documents bucket exists")
-      }
-      
-      const fileExt = file.name.split(".").pop()
-      const filePath = `${existingDocument.user_id}/${id}.${fileExt}`
-      // Convert File to ArrayBuffer for server upload
-      const arrayBuffer = await file.arrayBuffer()
-      const { error: uploadError } = await supabase.storage.from("documents").upload(filePath, arrayBuffer, {
-        upsert: true,
-        contentType: file.type,
-      })
-      if (uploadError) {
-        throw new Error(`Error uploading file: ${uploadError.message}`)
-      }
-      const {
-        data: { publicUrl },
-      } = supabase.storage.from("documents").getPublicUrl(filePath)
-      attachmentUrl = publicUrl
+    const updateData: Record<string, any> = {
+      title,
+      description: description || null,
+      document_type: documentType,
+    }
+    if (attachmentUrl !== undefined) updateData.attachment_url = attachmentUrl
+    if (nomineeAccess !== undefined) {
+      updateData.nominee_access = nomineeAccess
+      updateData.access_date = accessDate
     }
 
-    // Update the document record
-    const { error, data } = await supabase
-      .from("documents")
-      .update({
-        title,
-        description: description || null,
-        document_type: documentType,
-        attachment_url: attachmentUrl,
-        updated_at: new Date().toISOString(),
-      })
-      .eq("id", id)
-      .select()
-      .single()
+    const record = await pb.collection("documents").update(id, updateData)
 
-    if (error) {
-      throw new Error(`Error updating document: ${error.message}`)
+    // Send email notification if access changed to immediate or access date changed
+    if (nomineeAccess && (previousAccess !== nomineeAccess || existingDoc.access_date !== accessDate)) {
+      if (nomineeAccess === "immediate") {
+        await notifyNomineesAboutDocument(existingDoc.user_id, title, "updated")
+      }
     }
+
     revalidatePath("/dashboard/documents")
-    return { success: true, data }
-  } catch (error) {
-    console.error("Error updating document:", error)
-    return { success: false, error: (error as Error).message }
+    return {
+      success: true,
+      data: {
+        ...record,
+        created_at: record.created_at ?? record.created,
+        updated_at: record.updated_at ?? record.updated,
+        attachment_url: attachmentUrl !== undefined ? attachmentUrl : record.attachment_url,
+      },
+    }
+  } catch (e: any) {
+    return { success: false, error: e.message ?? "Failed to update document" }
   }
 }
 
 export async function deleteDocument({ id }: { id: string }) {
   try {
-    // Validate UUID format
-    const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-    if (!uuidRegex.test(id)) {
-      return { success: false, error: "Invalid document ID format" }
-    }
+    const pb = await getAuthenticatedPocketBase()
+    const user = await getUserFromCookie()
+    if (!user) return { success: false, error: "Not authenticated" }
 
-    const supabase = createServerClient()
-
-    // Get the document to get the file path
-    const { data: document, error: fetchError } = await supabase.from("documents").select("*").eq("id", id).single()
-
-    if (fetchError) {
-      return { success: false, error: "Document not found" }
-    }
-
-    // If there's an attachment, delete it
-    if (document.attachment_url) {
-      const filePath = document.attachment_url.split("/").pop()
-      if (filePath) {
-      const { error: deleteFileError } = await supabase.storage
-        .from("documents")
-        .remove([`${document.user_id}/${filePath}`])
-
-      if (deleteFileError) {
-        console.error(`Error deleting file: ${deleteFileError.message}`)
-        // Continue with deletion even if file removal fails
-        }
-      }
-    }
-
-    // Delete the document record
-    const { error } = await supabase.from("documents").delete().eq("id", id)
-
-    if (error) {
-      return { success: false, error: "Failed to delete document" }
-    }
-
+    await pb.collection("documents").delete(id)
     revalidatePath("/dashboard/documents")
     return { success: true }
-  } catch (error) {
-    console.error("Error deleting document:", error)
-    return { success: false, error: "An unexpected error occurred while deleting the document" }
+  } catch (e: any) {
+    return { success: false, error: e.message ?? "Failed to delete document" }
   }
 }

@@ -7,11 +7,8 @@ export function cn(...inputs: ClassValue[]) {
 
 export function formatCurrency(amount: number | string): string {
   const numAmount = typeof amount === "string" ? Number.parseFloat(amount) : amount
-  return new Intl.NumberFormat("en-IN", {
-    style: "currency",
-    currency: "INR",
-    maximumFractionDigits: 0,
-  }).format(numAmount)
+  // Use a simple format to avoid hydration mismatches
+  return `₹${numAmount.toLocaleString('en-IN', { maximumFractionDigits: 0 })}`
 }
 
 export function formatDate(dateString: string | Date): string {
@@ -22,9 +19,6 @@ export function formatDate(dateString: string | Date): string {
   // Check if the date is valid
   if (isNaN(date.getTime())) return ""
 
-  return date.toLocaleDateString("en-GB", {
-    day: "2-digit",
-    month: "2-digit",
-    year: "numeric",
-  })
+  // Use a consistent format that works the same on server and client
+  return date.toISOString().split('T')[0].split('-').reverse().join('/')
 }

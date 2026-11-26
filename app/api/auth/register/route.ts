@@ -1,55 +1,39 @@
 import { NextResponse } from "next/server"
-import { createAdminClient } from "@/lib/supabase/admin"
+import { getPocketBase } from "@/lib/pocketbase/client"
 
 export async function POST(request: Request) {
   try {
     const requestData = await request.json()
     const { userId, userData } = requestData
 
-    // Create a Supabase client with admin privileges
-    const supabase = createAdminClient()
+    const pb = getPocketBase()
 
-    // Insert the user data
-    const { error } = await supabase.from("users").insert({
-      id: userId,
+    // Insert the user profile record
+    await pb.collection('users').update(userId, {
       name: userData.name,
       email: userData.email,
       phone: userData.phone,
       dob: userData.dob,
       gender: userData.gender,
-      government_id_url: userData.government_id_url,
-      created_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
     })
-
-    if (error) {
-      console.error("Error creating user:", error)
-      return NextResponse.json({ error: error.message }, { status: 500 })
-    }
 
     // Assign default 'user' role
     try {
-      const { data: userRole } = await supabase
-        .from("roles")
-        .select("id")
-        .eq("name", "user")
-        .single()
-
-      if (userRole) {
-        await supabase.from("user_roles").insert({
+      const roles = await pb.collection('roles').getFullList({ filter: 'name = "user"' })
+      if (roles.length > 0) {
+        await pb.collection('user_roles').create({
           user_id: userId,
-          role_id: userRole.id,
-          created_at: new Date().toISOString(),
+          role_id: roles[0].id,
         })
       }
     } catch (roleError) {
       console.warn("Warning: Could not assign default role:", roleError)
-      // Don't fail the registration if role assignment fails
     }
 
     return NextResponse.json({ success: true })
-  } catch (error: any) {
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : 'Server error'
     console.error("Server error:", error)
-    return NextResponse.json({ error: error.message }, { status: 500 })
+    return NextResponse.json({ error: message }, { status: 500 })
   }
 }

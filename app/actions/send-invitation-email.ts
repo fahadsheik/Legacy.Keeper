@@ -1,11 +1,15 @@
 "use server"
 
-interface InvitationEmailParams {
+import { sendMail } from "@/lib/mailer"
+import { nomineeInviteEmail } from "@/lib/email-templates"
+
+interface NomineeInvitationEmailParams {
   nomineeId: string
   nomineeName: string
   nomineeEmail: string
   inviterName: string
   invitationToken: string
+  approvalType?: string
 }
 
 export async function sendInvitationEmail({
@@ -14,27 +18,18 @@ export async function sendInvitationEmail({
   nomineeEmail,
   inviterName,
   invitationToken,
-}: InvitationEmailParams) {
-  try {
-    // In a real application, you would use an email service like SendGrid, Mailgun, etc.
-    // For this example, we'll just log the email details
-    console.log("Sending invitation email to:", nomineeEmail)
-    console.log("Invitation details:", {
-      nomineeId,
-      nomineeName,
-      inviterName,
-      invitationToken,
-    })
+  approvalType,
+}: NomineeInvitationEmailParams) {
+  const invitationUrl = `${process.env.NEXT_PUBLIC_APP_URL}/verify-nominee?token=${invitationToken}`
 
-    // Create verification URL
-    const verificationUrl = `${process.env.NEXT_PUBLIC_APP_URL}/verify-nominee?token=${invitationToken}`
-    console.log("Verification URL:", verificationUrl)
+  const html = nomineeInviteEmail({ nomineeName, inviterName, invitationUrl, approvalType })
 
-    // In a real application, you would send an actual email here
-    // For now, we'll just return success
-    return { success: true }
-  } catch (error) {
-    console.error("Error sending invitation email:", error)
-    throw error
-  }
+  await sendMail({
+    to: nomineeEmail,
+    subject: `${inviterName} has selected you as their nominee on Legacy Keeper`,
+    html,
+    text: `Hi ${nomineeName}, ${inviterName} has selected you as their nominee on Legacy Keeper. Review your invitation here: ${invitationUrl}`,
+  })
+
+  return { success: true }
 }

@@ -1,7 +1,7 @@
 "use server";
 
-import { createServerClient } from "@/lib/supabase/server";
-import { cookies } from "next/headers";
+import { getAuthenticatedPocketBase } from "@/lib/pocketbase/client";
+import { getUserFromCookie } from "@/lib/pocketbase/auth";
 
 export type Notification = {
   id: string;
@@ -24,109 +24,109 @@ export type Notification = {
 
 export async function getNotifications(): Promise<Notification[]> {
   try {
-    const supabase = createServerClient();
+    const pb = await getAuthenticatedPocketBase();
+    const user = await getUserFromCookie();
+    if (!user?.id) return [];
 
-    const { data: user, error: userError } = await supabase.auth.getUser();
-    if (userError || !user.user) {
-      throw new Error("User not authenticated");
-    }
+    const records = await pb.collection("notifications").getFullList({
+      filter: `user_id = "${user.id}"`,
+      sort: "-created",
+    });
 
-    // Fetch notifications for the current user
-    const { data: notifications, error } = await supabase
-      .from("notifications")
-      .select("*")
-      .eq("user_id", user.user.id)
-      .order("created_at", { ascending: false });
-
-    if (error) {
-      console.error("Error fetching notifications:", error);
-      return [];
-    }
-
-    return notifications || [];
-  } catch (error) {
+    return records.map((r: any) => {
+      let data: any = {}
+      try {
+        data = typeof r.data === "string" ? JSON.parse(r.data) : (r.data ?? {})
+      } catch {}
+      return {
+        id: r.id,
+        title: r.title,
+        message: r.message,
+        type: r.type,
+        createdAt: r.created_at ?? r.created,
+        read: r.is_read ?? false,
+        data,
+      }
+    });
+  } catch {
     return [];
   }
 }
 
 export async function getReceivedNomineeRequests() {
   try {
-    const supabase = createServerClient();
-    const { data: user, error: userError } = await supabase.auth.getUser();
-    if (userError || !user.user) {
-      throw new Error("User not authenticated");
-    }
-    const email = user.user.email || "";
-    // Fetch all nominee requests for the logged-in user (case-insensitive)
-    const { data: receivedNominees, error } = await supabase
-      .from("nominees")
-      .select("*")
-      .ilike("email", email);
-    if (error) {
-      return [];
-    }
-    return receivedNominees;
-  } catch (error) {
+    const pb = await getAuthenticatedPocketBase();
+    const user = await getUserFromCookie();
+    if (!user?.id) return [];
+
+    const email: string = (user as any).email ?? "";
+    const records = await pb.collection("nominees").getFullList({
+      filter: `email = "${email}"`,
+    });
+    return records;
+  } catch {
     return [];
   }
 }
 
 export async function markAllNotificationsRead() {
   try {
-    const supabase = createServerClient();
-    const { data: user, error: userError } = await supabase.auth.getUser();
-    if (userError || !user.user) return;
+    const pb = await getAuthenticatedPocketBase();
+    const user = await getUserFromCookie();
+    if (!user?.id) return;
 
-    await supabase
-      .from("notifications")
-      .update({ read: true })
-      .eq("user_id", user.user.id)
-      .eq("read", false);
-  } catch (error) {
+    const unread = await pb.collection("notifications").getFullList({
+      filter: `user_id = "${user.id}" && is_read = false`,
+    });
+
+    await Promise.all(
+      unread.map((r: any) =>
+        pb.collection("notifications").update(r.id, { is_read: true })
+      )
+    );
+  } catch {
     // handle error
   }
 }
 
 export async function deleteNotification(id: string) {
   try {
-    const supabase = createServerClient();
-    const { data: user, error: userError } = await supabase.auth.getUser();
-    if (userError || !user.user) return { success: false };
-    const { error } = await supabase
-      .from("notifications")
-      .delete()
-      .eq("id", id)
-      .eq("user_id", user.user.id);
-    if (error) return { success: false };
+    const pb = await getAuthenticatedPocketBase();
+    const user = await getUserFromCookie();
+    if (!user?.id) return { success: false };
+
+    await pb.collection("notifications").delete(id);
     return { success: true };
-  } catch (error) {
+  } catch {
     return { success: false };
   }
 }
 
 export async function markNotificationAsRead(id: string) {
   try {
-    const supabase = createServerClient();
-    // ... existing code ...
-  } catch (error) {
-    // ... existing code ...
+    const pb = await getAuthenticatedPocketBase();
+    await pb.collection("notifications").update(id, { is_read: true });
+    return { success: true };
+  } catch {
+    return { success: false };
   }
 }
 
 export async function markAllNotificationsAsRead() {
-  try {
-    const supabase = createServerClient();
-    // ... existing code ...
-  } catch (error) {
-    // ... existing code ...
-  }
+  return markAllNotificationsRead();
 }
 
-export async function getUnreadNotificationCount() {
+export async function getUnreadNotificationCount(): Promise<number> {
   try {
-    const supabase = createServerClient();
-    // ... existing code ...
-  } catch (error) {
-    // ... existing code ...
+    const pb = await getAuthenticatedPocketBase();
+    const user = await getUserFromCookie();
+    if (!user?.id) return 0;
+
+    const records = await pb.collection("notifications").getFullList({
+      filter: `user_id = "${user.id}" && is_read = false`,
+    });
+    return records.length;
+  } catch {
+    return 0;
   }
 }

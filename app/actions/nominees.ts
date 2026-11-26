@@ -1,35 +1,24 @@
 "use server"
 
-import { createServerClient } from "@/lib/supabase/server"
-import { cookies } from "next/headers"
+import { revalidatePath } from "next/cache"
+import { getAuthenticatedPocketBase } from "@/lib/pocketbase/client"
+import { getUserFromCookie } from "@/lib/pocketbase/auth"
 import { v4 as uuidv4 } from "uuid"
-import { createClient } from "@supabase/supabase-js"
-import { createNomineesBucket } from "./create-nominees-bucket"
 import { sendInvitationEmail } from "./send-invitation-email"
 
 // Get all nominees for the current user
 export async function getNominees() {
   try {
-    const supabase = createServerClient()
+    const pb = await getAuthenticatedPocketBase()
+    const user = await getUserFromCookie()
+    if (!user) throw new Error("User not authenticated")
 
-    const { data: user, error: userError } = await supabase.auth.getUser()
-    if (userError || !user.user) {
-      throw new Error("User not authenticated")
-    }
-
-    const { data: nominees, error } = await supabase
-      .from("nominees")
-      .select("*")
-      .eq("user_id", user.user.id)
-      .order("created_at", { ascending: false })
-
-    if (error) {
-      console.error("Error fetching nominees:", error)
-      throw new Error(`Error fetching nominees: ${error.message}`)
-    }
+    const nominees = await pb
+      .collection("nominees")
+      .getFullList({ filter: `user_id = "${user.id}"`, sort: "-created" })
 
     return nominees || []
-  } catch (error) {
+  } catch (error: any) {
     console.error("Error in getNominees:", error)
     throw error
   }
@@ -38,25 +27,16 @@ export async function getNominees() {
 // Get the count of nominees for the current user
 export async function getNomineeCount() {
   try {
-    const supabase = createServerClient()
+    const pb = await getAuthenticatedPocketBase()
+    const user = await getUserFromCookie()
+    if (!user) throw new Error("User not authenticated")
 
-    const { data: user, error: userError } = await supabase.auth.getUser()
-    if (userError || !user.user) {
-      throw new Error("User not authenticated")
-    }
+    const result = await pb
+      .collection("nominees")
+      .getList(1, 1, { filter: `user_id = "${user.id}"` })
 
-    const { count, error } = await supabase
-      .from("nominees")
-      .select("*", { count: "exact", head: true })
-      .eq("user_id", user.user.id)
-
-    if (error) {
-      console.error("Error fetching nominee count:", error)
-      throw new Error(`Error fetching nominee count: ${error.message}`)
-    }
-
-    return count || 0
-  } catch (error) {
+    return result.totalItems
+  } catch (error: any) {
     console.error("Error in getNomineeCount:", error)
     throw error
   }
@@ -65,144 +45,80 @@ export async function getNomineeCount() {
 // Add a new nominee
 export async function addNominee(formData: FormData) {
   try {
-    const supabase = createServerClient()
+    const pb = await getAuthenticatedPocketBase()
+    const user = await getUserFromCookie()
+    if (!user) throw new Error("User not authenticated")
 
-    const { data: user, error: userError } = await supabase.auth.getUser()
-    if (userError || !user.user) {
-      throw new Error("User not authenticated")
-    }
-
-    // Validate user profile exists (should have been created during registration)
-    const { data: userProfile, error: profileError } = await supabase
-      .from("users")
-      .select("id")
-      .eq("id", user.user.id)
-      .single()
-
-    if (profileError || !userProfile) {
-      console.error("User profile not found:", profileError)
+    // Validate user profile exists
+    try {
+      await pb.collection("users").getOne(user.id)
+    } catch {
       throw new Error("User profile not found. Please contact support or try logging out and back in.")
     }
 
-    // Create the nominees bucket if it doesn't exist
-    const { success: bucketSuccess, error: bucketError } = await createNomineesBucket()
-    if (!bucketSuccess) {
-      throw new Error(`Error creating nominees bucket: ${bucketError}`)
-    }
-
-    // Extract form data
     const name = formData.get("name") as string
     const email = formData.get("email") as string
     const relationship = formData.get("relationship") as string
     const phone = formData.get("phone") as string
-
-    // Extract access categories
     const accessCategories = formData.getAll("accessCategories") as string[]
-
-    // Handle profile photo upload
+    const accessLevel = formData.get("access_level") as string || "immediate"
     const profilePhoto = formData.get("profilePhoto") as File
-    let profilePhotoUrl = null
-    if (profilePhoto && profilePhoto.size > 0) {
-      const fileExt = profilePhoto.name.split(".").pop()
-      const fileName = `${uuidv4()}.${fileExt}`
-      const filePath = `${user.user.id}/${fileName}`
-
-      // Use service role for storage operations
-      const supabaseAdmin = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!)
-
-      const { error: uploadError } = await supabaseAdmin.storage.from("nominees").upload(filePath, profilePhoto, {
-        contentType: profilePhoto.type,
-        upsert: true,
-      })
-
-      if (uploadError) {
-        console.error("Error uploading profile photo:", uploadError)
-        throw new Error(`Error uploading profile photo: ${uploadError.message}`)
-      }
-
-      // Get the public URL
-      const { data: publicUrlData } = supabaseAdmin.storage.from("nominees").getPublicUrl(filePath)
-
-      profilePhotoUrl = publicUrlData.publicUrl
-    }
-
-    // Handle government ID upload
     const governmentId = formData.get("governmentId") as File
-    let governmentIdUrl = null
-    if (governmentId && governmentId.size > 0) {
-      const fileExt = governmentId.name.split(".").pop()
-      const fileName = `${uuidv4()}.${fileExt}`
-      const filePath = `${user.user.id}/${fileName}`
 
-      // Use service role for storage operations
-      const supabaseAdmin = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!)
-
-      const { error: uploadError } = await supabaseAdmin.storage.from("nominees").upload(filePath, governmentId, {
-        contentType: governmentId.type,
-        upsert: true,
-      })
-
-      if (uploadError) {
-        console.error("Error uploading government ID:", uploadError)
-        throw new Error(`Error uploading government ID: ${uploadError.message}`)
-      }
-
-      // Get the public URL
-      const { data: publicUrlData } = supabaseAdmin.storage.from("nominees").getPublicUrl(filePath)
-
-      governmentIdUrl = publicUrlData.publicUrl
-    }
-
-    // Generate invitation token
     const invitationToken = uuidv4()
     const now = new Date().toISOString()
 
-    // Insert the nominee
-    if (!user?.user?.id) {
-      throw new Error("User ID not found")
-    }
-    const { data: nominee, error } = await supabase
-      .from("nominees")
-      .insert({
-        user_id: user.user.id,
-        name,
-        email,
-        relationship,
-        phone,
-        access_categories: accessCategories,
-        profile_photo_url: profilePhotoUrl,
-        government_id_url: governmentIdUrl,
-        status: "none",
-        invitation_token: invitationToken,
-        invitation_sent_at: now,
-      })
-      .select()
-      .single()
+    // Build FormData for PocketBase
+    const pbFormData = new FormData()
+    pbFormData.append("user_id", user.id)
+    pbFormData.append("name", name)
+    pbFormData.append("email", email)
+    pbFormData.append("relationship", relationship)
+    pbFormData.append("phone", phone)
+    pbFormData.append("access_categories", JSON.stringify(accessCategories))
+    pbFormData.append("access_level", accessLevel)
+    pbFormData.append("status", "none")
+    pbFormData.append("invitation_token", invitationToken)
+    pbFormData.append("invitation_sent_at", now)
 
-    if (error) {
-      console.error("Error adding nominee:", error)
-      throw new Error(`Error adding nominee: ${error.message}`)
+    if (profilePhoto && profilePhoto.size > 0) {
+      pbFormData.append("profile_photo_url", profilePhoto)
     }
+    if (governmentId && governmentId.size > 0) {
+      pbFormData.append("government_id_url", governmentId)
+    }
+
+    const nominee = await pb.collection("nominees").create(pbFormData)
+
+    // Send internal notification if user exists in system
+    const { notifyNomineeInvitation } = await import("./internal-notifications")
+    await notifyNomineeInvitation({
+      nomineeEmail: email,
+      nomineeName: name,
+      nomineeId: nominee.id,
+      inviterName: user.name || user.email || "A Legacy Keeper user",
+      invitationToken,
+    })
 
     // Send invitation email
     try {
-      if (!user?.user?.email) {
-        throw new Error("User email not found")
-      }
+      if (!user.email) throw new Error("User email not found")
       await sendInvitationEmail({
         nomineeId: nominee.id,
         nomineeName: name,
         nomineeEmail: email,
-        inviterName: user.user.email,
+        inviterName: user.name || user.email,
         invitationToken,
       })
     } catch (emailError) {
       console.error("Error sending invitation email:", emailError)
-      // Don't fail the whole operation if email sending fails
+      // Non-fatal
     }
 
+    revalidatePath("/dashboard/nominees")
+    revalidatePath("/dashboard")
     return { success: true, nominee }
-  } catch (error) {
+  } catch (error: any) {
     console.error("Error in addNominee:", error)
     return { success: false, error: String(error) }
   }
@@ -211,139 +127,179 @@ export async function addNominee(formData: FormData) {
 // Update an existing nominee
 export async function updateNominee(formData: FormData) {
   try {
-    const supabase = createServerClient()
+    const pb = await getAuthenticatedPocketBase()
+    const user = await getUserFromCookie()
+    if (!user) throw new Error("User not authenticated")
 
-    const { data: user, error: userError } = await supabase.auth.getUser()
-    if (userError || !user.user) {
-      throw new Error("User not authenticated")
-    }
-
-    // Create the nominees bucket if it doesn't exist
-    const { success: bucketSuccess, error: bucketError } = await createNomineesBucket()
-    if (!bucketSuccess) {
-      throw new Error(`Error creating nominees bucket: ${bucketError}`)
-    }
-
-    // Extract form data
     const id = formData.get("id") as string
     const name = formData.get("name") as string
     const email = formData.get("email") as string
     const relationship = formData.get("relationship") as string
     const phone = formData.get("phone") as string
-
-    // Extract access categories
     const accessCategories = formData.getAll("accessCategories") as string[]
+    const accessLevel = formData.get("access_level") as string || "immediate"
 
-    // Get the current nominee to check if email has changed
-    const { data: currentNominee, error: fetchError } = await supabase
-      .from("nominees")
-      .select("*")
-      .eq("id", id)
-      .single()
+    // Get the current nominee
+    const currentNominee = await pb.collection("nominees").getOne(id)
+    
+    // Check if access level changed from after_death to immediate
+    const accessLevelChanged = 
+      currentNominee.access_level === "after_death" && 
+      accessLevel === "immediate"
 
-    if (fetchError) {
-      console.error("Error fetching current nominee:", fetchError)
-      throw new Error(`Error fetching current nominee: ${fetchError.message}`)
-    }
+    const pbFormData = new FormData()
+    pbFormData.append("name", name)
+    pbFormData.append("relationship", relationship)
+    pbFormData.append("phone", phone)
+    pbFormData.append("access_categories", JSON.stringify(accessCategories))
+    pbFormData.append("access_level", accessLevel)
 
-    // Prepare update object
-    const updateData: any = {
-      name,
-      relationship,
-      phone,
-      access_categories: accessCategories,
-      updated_at: new Date().toISOString(),
-    }
+    let newInvitationToken: string | null = null
 
-    // If email has changed, update email and reset invitation
+    // If email has changed, reset invitation
     if (email !== currentNominee.email) {
-      updateData.email = email
-      updateData.status = "pending"
-      updateData.invitation_token = uuidv4()
-      updateData.invitation_sent_at = new Date().toISOString()
-      updateData.invitation_responded_at = null
+      newInvitationToken = uuidv4()
+      pbFormData.append("email", email)
+      pbFormData.append("status", "pending")
+      pbFormData.append("invitation_token", newInvitationToken)
+      pbFormData.append("invitation_sent_at", new Date().toISOString())
+      pbFormData.append("invitation_responded_at", "")
     }
 
     // Handle profile photo upload
     const profilePhoto = formData.get("profilePhoto") as File
     if (profilePhoto && profilePhoto.size > 0) {
-      const fileExt = profilePhoto.name.split(".").pop()
-      const fileName = `${uuidv4()}.${fileExt}`
-      const filePath = `${user.user.id}/${fileName}`
+      pbFormData.append("profile_photo_url", profilePhoto)
+    }
 
-      // Use service role for storage operations
-      const supabaseAdmin = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!)
+    // Handle government ID deletion
+    const deleteGovernmentId = formData.get("deleteGovernmentId") === "true"
+    if (deleteGovernmentId) {
+      pbFormData.append("government_id_url", "")
+    }
 
-      const { error: uploadError } = await supabaseAdmin.storage.from("nominees").upload(filePath, profilePhoto, {
-        contentType: profilePhoto.type,
-        upsert: true,
+    const nominee = await pb.collection("nominees").update(id, pbFormData)
+
+    // If email changed, send new invitation
+    if (newInvitationToken) {
+      // Send internal notification if user exists
+      const { notifyNomineeInvitation } = await import("./internal-notifications")
+      await notifyNomineeInvitation({
+        nomineeEmail: email,
+        nomineeName: name,
+        nomineeId: nominee.id,
+        inviterName: user.name || user.email || "A Legacy Keeper user",
+        invitationToken: newInvitationToken,
       })
 
-      if (uploadError) {
-        console.error("Error uploading profile photo:", uploadError)
-        throw new Error(`Error uploading profile photo: ${uploadError.message}`)
-      }
-
-      // Get the public URL
-      const { data: publicUrlData } = supabaseAdmin.storage.from("nominees").getPublicUrl(filePath)
-
-      updateData.profile_photo_url = publicUrlData.publicUrl
-    }
-
-    // Handle government ID upload or deletion
-    const deleteGovernmentId = formData.get("deleteGovernmentId") === "true";
-    if (deleteGovernmentId && currentNominee.government_id_url) {
-      // Extract the path from the public URL
+      // Send email
       try {
-        const url = new URL(currentNominee.government_id_url);
-        // The path after the bucket name (e.g. /storage/v1/object/public/nominees/userid/filename.pdf)
-        const pathParts = url.pathname.split("/public/nominees/");
-        if (pathParts.length === 2) {
-          const filePath = pathParts[1];
-          const supabaseAdmin = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!);
-          await supabaseAdmin.storage.from("nominees").remove([filePath]);
-        }
-      } catch (e) {
-        console.error("Error parsing or deleting government ID file:", e);
-      }
-      updateData.government_id_url = null;
-    }
-
-    // Update the nominee
-    const { data: nominee, error } = await supabase
-      .from("nominees")
-      .update(updateData)
-      .eq("id", id)
-      .eq("user_id", user.user.id)
-      .select()
-      .single()
-
-    if (error) {
-      console.error("Error updating nominee:", error)
-      throw new Error(`Error updating nominee: ${error.message}`)
-    }
-
-    // If email has changed, send a new invitation email
-    if (email !== currentNominee.email) {
-      try {
-        if (!user?.user?.email) {
-          throw new Error("User email not found")
-        }
+        if (!user.email) throw new Error("User email not found")
         await sendInvitationEmail({
           nomineeId: nominee.id,
           nomineeName: name,
           nomineeEmail: email,
-          inviterName: user.user.email,
-          invitationToken: updateData.invitation_token,
+          inviterName: user.email,
+          invitationToken: newInvitationToken,
         })
       } catch (emailError) {
         console.error("Error sending invitation email:", emailError)
-        // Don't fail the whole operation if email sending fails
+        // Non-fatal
       }
     }
 
+    // If access level changed to immediate, notify the nominee
+    if (accessLevelChanged) {
+      try {
+        // Send internal notification if nominee has a user account
+        const nomineeUsers = await pb.collection("users").getFullList({
+          filter: `email = "${nominee.email}"`,
+        })
+        
+        if (nomineeUsers.length > 0) {
+          // Create internal notification
+          await pb.collection("notifications").create({
+            user_id: nomineeUsers[0].id,
+            title: "Access Granted - Immediate Access",
+            message: `${user.name || user.email} has granted you immediate access to their information. You can now view all shared data.`,
+            type: "access_granted",
+            is_read: false,
+            data: JSON.stringify({
+              nomineeId: nominee.id,
+              ownerName: user.name || user.email,
+              ownerId: user.id,
+              accessLevel: "immediate",
+            }),
+          })
+        }
+
+        // Send email notification
+        const { sendMail } = await import("@/lib/mailer")
+        const appUrl = (process.env.NEXT_PUBLIC_APP_URL ?? "http://localhost:3000").replace(/\/$/, "")
+        
+        await sendMail({
+          to: nominee.email,
+          subject: "Access Granted - Immediate Access to Information",
+          html: `
+            <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
+              <div style="background-color: #0a2642; padding: 20px; text-align: center;">
+                <h1 style="color: white; margin: 0;">Legacy Keeper</h1>
+              </div>
+              
+              <div style="padding: 30px; background-color: #f9fafb;">
+                <h2 style="color: #0a2642; margin-top: 0;">Access Granted - Immediate Access</h2>
+                
+                <p style="color: #374151; line-height: 1.6;">
+                  Hello ${nominee.name},
+                </p>
+                
+                <p style="color: #374151; line-height: 1.6;">
+                  <strong>${user.name || user.email}</strong> has updated your access level to <strong>Immediate Access</strong>.
+                </p>
+                
+                <div style="background-color: #dbeafe; border-left: 4px solid #3b82f6; padding: 15px; margin: 20px 0;">
+                  <p style="margin: 0; color: #1e40af; font-weight: 600;">
+                    ✓ You now have immediate access to all shared information
+                  </p>
+                </div>
+                
+                <p style="color: #374151; line-height: 1.6;">
+                  You can view the shared information by logging into your Legacy Keeper account.
+                </p>
+                
+                <div style="text-align: center; margin: 30px 0;">
+                  <a href="${appUrl}/nominee-view" 
+                     style="display: inline-block; background-color: #0a2642; color: white; padding: 12px 30px; text-decoration: none; border-radius: 6px; font-weight: 600;">
+                    View Shared Information
+                  </a>
+                </div>
+                
+                <div style="margin-top: 30px; padding-top: 20px; border-top: 1px solid #e5e7eb;">
+                  <p style="color: #6b7280; font-size: 14px; line-height: 1.6;">
+                    <strong>What is Legacy Keeper?</strong><br>
+                    Legacy Keeper is a secure digital platform that helps individuals organize and protect their important information—financial accounts, legal documents, digital assets, and personal wishes.
+                  </p>
+                </div>
+              </div>
+              
+              <div style="background-color: #f3f4f6; padding: 20px; text-align: center;">
+                <p style="color: #6b7280; font-size: 12px; margin: 0;">
+                  © ${new Date().getFullYear()} Legacy Keeper. All rights reserved.
+                </p>
+              </div>
+            </div>
+          `,
+        })
+      } catch (notificationError) {
+        console.error("Error sending access granted notification:", notificationError)
+        // Non-fatal - don't fail the update if notification fails
+      }
+    }
+
+    revalidatePath("/dashboard/nominees")
+    revalidatePath("/dashboard")
     return { success: true, nominee }
-  } catch (error) {
+  } catch (error: any) {
     console.error("Error in updateNominee:", error)
     return { success: false, error: String(error) }
   }
@@ -352,67 +308,56 @@ export async function updateNominee(formData: FormData) {
 // Delete a nominee
 export async function deleteNominee(id: string) {
   try {
-    const supabase = createServerClient()
-    const adminClient = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!)
-
-    const { data: user, error: userError } = await supabase.auth.getUser()
-    if (userError || !user.user) {
-      throw new Error("User not authenticated")
-    }
+    const pb = await getAuthenticatedPocketBase()
+    const user = await getUserFromCookie()
+    if (!user) throw new Error("User not authenticated")
 
     // Fetch the nominee record first
-    const { data: nominee, error: fetchError } = await adminClient
-      .from("nominees")
-      .select("*")
-      .eq("id", id)
-      .eq("user_id", user.user.id)
-      .single()
-
-    if (fetchError || !nominee) {
-      console.error("Error fetching nominee for delete:", fetchError)
+    const nominee = await pb.collection("nominees").getOne(id)
+    if (nominee.user_id !== user.id) {
       throw new Error("Nominee not found")
     }
 
-    // Delete related notifications for this nominee
-    await adminClient
-      .from("notifications")
-      .delete()
-      .eq("type", "invitation_received")
-      .contains("data", { nomineeId: id })
-
-    // Delete the nominee role from user_roles table
-    // Find the user by nominee email
-    const { data: nomineeUser, error: nomineeUserError } = await adminClient
-      .from("users")
-      .select("id")
-      .eq("email", nominee.email)
-      .single()
-    if (!nomineeUserError && nomineeUser) {
-      const { data: role, error: roleError } = await adminClient
-        .from("roles")
-        .select("id")
-        .eq("name", "nominee")
-        .single()
-      if (!roleError && role) {
-        await adminClient
-          .from("user_roles")
-          .delete()
-          .eq("user_id", nomineeUser.id)
-          .eq("related_user_id", user.user.id)
-          .eq("role_id", role.id)
+    // Delete related notifications
+    try {
+      const notifs = await pb
+        .collection("notifications")
+        .getFullList({ filter: `type = "invitation_received"` })
+      for (const n of notifs) {
+        if (n.data?.nomineeId === id) {
+          await pb.collection("notifications").delete(n.id)
+        }
       }
+    } catch {
+      // Non-fatal
     }
 
-    // Delete nominee record using admin client to bypass RLS
-    const { error } = await adminClient.from("nominees").delete().eq("id", id).eq("user_id", user.user.id)
-
-    if (error) {
-      console.error("Error deleting nominee:", error)
-      throw new Error(`Error deleting nominee: ${error.message}`)
+    // Remove nominee role from user_roles
+    try {
+      const nomineeUsers = await pb
+        .collection("users")
+        .getFullList({ filter: `email = "${nominee.email}"` })
+      if (nomineeUsers.length > 0) {
+        const roles = await pb.collection("roles").getFullList({ filter: `name = "nominee"` })
+        if (roles.length > 0) {
+          const userRoles = await pb.collection("user_roles").getFullList({
+            filter: `user_id = "${nomineeUsers[0].id}" && related_user_id = "${user.id}" && role_id = "${roles[0].id}"`,
+          })
+          for (const ur of userRoles) {
+            await pb.collection("user_roles").delete(ur.id)
+          }
+        }
+      }
+    } catch {
+      // Non-fatal
     }
 
+    await pb.collection("nominees").delete(id)
+
+    revalidatePath("/dashboard/nominees")
+    revalidatePath("/dashboard")
     return { success: true }
-  } catch (error) {
+  } catch (error: any) {
     console.error("Error in deleteNominee:", error)
     return { success: false, error: String(error) }
   }
@@ -421,65 +366,47 @@ export async function deleteNominee(id: string) {
 // Resend invitation to a nominee
 export async function resendInvitation(id: string) {
   try {
-    const supabase = createServerClient()
+    const pb = await getAuthenticatedPocketBase()
+    const user = await getUserFromCookie()
+    if (!user) throw new Error("User not authenticated")
 
-    const { data: user, error: userError } = await supabase.auth.getUser()
-    if (userError || !user.user) {
-      throw new Error("User not authenticated")
+    const nominee = await pb.collection("nominees").getOne(id)
+    if (nominee.user_id !== user.id) {
+      throw new Error("Nominee not found")
     }
 
-    // Get the nominee
-    const { data: nominee, error: fetchError } = await supabase
-      .from("nominees")
-      .select("*")
-      .eq("id", id)
-      .eq("user_id", user.user.id)
-      .single()
-
-    if (fetchError) {
-      console.error("Error fetching nominee:", fetchError)
-      throw new Error(`Error fetching nominee: ${fetchError.message}`)
-    }
-
-    // Generate a new invitation token
     const invitationToken = uuidv4()
     const now = new Date().toISOString()
 
-    // Update the nominee with the new token
-    const { error: updateError } = await supabase
-      .from("nominees")
-      .update({
-        invitation_token: invitationToken,
-        invitation_sent_at: now,
-        status: "pending",
-      })
-      .eq("id", id)
-      .eq("user_id", user.user.id)
+    await pb.collection("nominees").update(id, {
+      invitation_token: invitationToken,
+      invitation_sent_at: now,
+      status: "pending",
+    })
 
-    if (updateError) {
-      console.error("Error updating nominee:", updateError)
-      throw new Error(`Error updating nominee: ${updateError.message}`)
-    }
+    // Send internal notification if user exists
+    const { notifyNomineeInvitation } = await import("./internal-notifications")
+    await notifyNomineeInvitation({
+      nomineeEmail: nominee.email,
+      nomineeName: nominee.name,
+      nomineeId: nominee.id,
+      inviterName: user.name || user.email || "A Legacy Keeper user",
+      invitationToken,
+    })
 
-    // Send the invitation email
-    try {
-      if (!user?.user?.email) {
-        throw new Error("User email not found")
-      }
-      await sendInvitationEmail({
-        nomineeId: nominee.id,
-        nomineeName: nominee.name,
-        nomineeEmail: nominee.email,
-        inviterName: user.user.email,
-        invitationToken,
-      })
-    } catch (emailError) {
-      console.error("Error sending invitation email:", emailError)
-      throw new Error(`Error sending invitation email: ${emailError}`)
-    }
+    // Send email
+    if (!user.email) throw new Error("User email not found")
+    await sendInvitationEmail({
+      nomineeId: nominee.id,
+      nomineeName: nominee.name,
+      nomineeEmail: nominee.email,
+      inviterName: user.email,
+      invitationToken,
+    })
 
+    revalidatePath("/dashboard/nominees")
     return { success: true }
-  } catch (error) {
+  } catch (error: any) {
     console.error("Error in resendInvitation:", error)
     return { success: false, error: String(error) }
   }
@@ -488,39 +415,78 @@ export async function resendInvitation(id: string) {
 // Verify invitation token and update nominee status
 export async function verifyInvitation(token: string, action: "accept" | "reject") {
   try {
-    const supabase = createServerClient()
+    const pb = await getAuthenticatedPocketBase()
 
-    const { data: user, error: userError } = await supabase.auth.getUser()
-    if (userError || !user?.user) {
-      throw new Error("User not authenticated")
-    }
+    const nominees = await pb
+      .collection("nominees")
+      .getFullList({ filter: `invitation_token = "${token}"` })
 
-    // Get the nominee by invitation token
-    const { data: nominee, error: nomineeError } = await supabase
-      .from("nominees")
-      .select("*")
-      .eq("invitation_token", token)
-      .single()
-
-    if (nomineeError || !nominee) {
+    if (nominees.length === 0) {
       throw new Error("Invalid or expired invitation token")
     }
 
-    // Update the nominee's status
-    const { error: updateError } = await supabase
-      .from("nominees")
-      .update({
-        status: action === "accept" ? "accepted" : "rejected",
-        updated_at: new Date().toISOString(),
-      })
-      .eq("id", nominee.id)
+    const nominee = nominees[0]
 
-    if (updateError) {
-      throw new Error(`Error updating nominee status: ${updateError.message}`)
+    await pb.collection("nominees").update(nominee.id, {
+      status: action === "accept" ? "accepted" : "rejected",
+      invitation_responded_at: new Date().toISOString(),
+    })
+
+    // If accepting, assign nominee role to the user if they have an account
+    if (action === "accept") {
+      try {
+        const nomineeUsers = await pb.collection("users").getFullList({
+          filter: `email = "${nominee.email}"`,
+        })
+        if (nomineeUsers.length > 0) {
+          const nomineeUserId = nomineeUsers[0].id
+          // Find or create the nominee role
+          const roles = await pb.collection("roles").getFullList({ filter: `name = "nominee"` })
+          if (roles.length > 0) {
+            // Check if role already assigned
+            const existing = await pb.collection("user_roles").getFullList({
+              filter: `user_id = "${nomineeUserId}" && role_id = "${roles[0].id}" && related_user_id = "${nominee.user_id}"`,
+            })
+            if (existing.length === 0) {
+              await pb.collection("user_roles").create({
+                user_id: nomineeUserId,
+                role_id: roles[0].id,
+                related_user_id: nominee.user_id,
+              })
+            }
+          }
+
+          // Notify inviter of acceptance
+          const { notifyInvitationAccepted } = await import("./internal-notifications")
+          await notifyInvitationAccepted({
+            inviterUserId: nominee.user_id,
+            acceptedByName: nominee.name,
+            acceptedByEmail: nominee.email,
+            role: "nominee",
+            recordId: nominee.id,
+          })
+        }
+      } catch {
+        // Non-fatal — role assignment failure should not block acceptance
+      }
+    } else {
+      // Notify inviter of rejection
+      try {
+        const { notifyInvitationRejected } = await import("./internal-notifications")
+        await notifyInvitationRejected({
+          inviterUserId: nominee.user_id,
+          rejectedByName: nominee.name,
+          rejectedByEmail: nominee.email,
+          role: "nominee",
+          recordId: nominee.id,
+        })
+      } catch {
+        // Non-fatal
+      }
     }
 
     return { success: true }
-  } catch (error) {
+  } catch (error: any) {
     console.error("Error in verifyInvitation:", error)
     return { success: false, error: String(error) }
   }

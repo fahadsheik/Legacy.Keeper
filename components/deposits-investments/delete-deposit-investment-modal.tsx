@@ -5,7 +5,8 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } f
 import { Button } from "@/components/ui/button"
 import { deleteDepositInvestment } from "@/app/actions/deposits-investments"
 import { useToast } from "@/components/ui/use-toast"
-import type { DepositInvestment } from "@/lib/supabase/database.types"
+import { useSuccessModal } from "@/components/providers/success-modal-provider"
+import type { DepositInvestment } from "@/lib/pocketbase/types"
 
 interface DeleteDepositInvestmentModalProps {
   isOpen: boolean
@@ -22,6 +23,7 @@ export function DeleteDepositInvestmentModal({
 }: DeleteDepositInvestmentModalProps) {
   const [isDeleting, setIsDeleting] = useState(false)
   const { toast } = useToast()
+  const { showSuccess } = useSuccessModal()
 
   const handleDelete = async () => {
     setIsDeleting(true)
@@ -29,12 +31,9 @@ export function DeleteDepositInvestmentModal({
       const result = await deleteDepositInvestment(depositInvestment.id)
 
       if (result.success) {
-        toast({
-          title: "Success",
-          description: "Deposit/Investment deleted successfully",
-        })
-        onSuccess()
         onClose()
+        showSuccess("Investment Deleted Successfully")
+        onSuccess()
       } else {
         toast({
           title: "Error",

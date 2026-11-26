@@ -1,22 +1,44 @@
 "use server"
 
-import { cookies } from "next/headers"
+import { signIn, signOut } from "@/lib/pocketbase/auth"
 import { redirect } from "next/navigation"
-import { createServerClient } from "@/lib/supabase/server"
+import { cookies } from "next/headers"
+
+export async function loginUser(email: string, password: string) {
+  const result = await signIn(email, password)
+
+  if (!result.success || !result.user || !result.session) {
+    return { success: false, error: result.error ?? 'Login failed' }
+  }
+
+  // Build the pb_auth cookie value from the token returned by signIn.
+  // The middleware loads it via pb.authStore.loadFromCookie(`pb_auth=<value>`)
+  // PocketBase expects the cookie value to be a JSON string: { token, record }
+  const cookieStore = await cookies()
+  const pbAuthCookieValue = JSON.stringify({
+    token: result.session.access_token,
+    record: result.rawRecord ?? result.user,
+  })
+
+  cookieStore.set('pb_auth', pbAuthCookieValue, {
+    path: '/',
+    // No maxAge/expires = session cookie — cleared when browser tab closes
+    httpOnly: false,
+    secure: false,
+    sameSite: 'lax',
+  })
+
+  return { success: true, user: result.user }
+}
 
 export async function logoutUser() {
-  const supabase = createServerClient()
+  try {
+    await signOut()
+  } catch {}
 
-  // Sign out the user
-  await supabase.auth.signOut()
-
-  // Clear all session-related cookies
   const cookieStore = await cookies()
-  cookieStore.delete("supabase-auth-token")
-  cookieStore.delete(`sb-${process.env.NEXT_PUBLIC_SUPABASE_URL?.split(".")[0]?.split("//")[1]}-auth-token`)
-  cookieStore.delete("currentRole") // Clear role cookie
-  cookieStore.delete("currentRoleUser") // Clear role user cookie
+  cookieStore.delete('pb_auth')
+  cookieStore.delete('current_role')
 
-  // Redirect to registration page
-  redirect("/")
+  redirect('/')
 }

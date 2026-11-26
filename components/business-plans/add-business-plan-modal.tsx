@@ -2,7 +2,7 @@
 
 import type React from "react"
 
-import { useState, useRef, useEffect } from "react"
+import { useState, useRef } from "react"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -10,28 +10,16 @@ import { Textarea } from "@/components/ui/textarea"
 import { addBusinessPlan } from "@/app/actions/business-plans"
 import { FileUpload } from "@/components/file-upload"
 import { useToast } from "@/components/ui/use-toast"
-import { ensureBucketExists } from "@/lib/supabase/ensure-bucket"
+import { NomineeAccessField, type NomineeAccessValue } from "@/components/ui/nominee-access-field"
 
 export function AddBusinessPlanModal() {
   const [open, setOpen] = useState(false)
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [file, setFile] = useState<File | null>(null)
+  const [nomineeAccess, setNomineeAccess] = useState<NomineeAccessValue>("immediate")
+  const [accessDate, setAccessDate] = useState("")
   const formRef = useRef<HTMLFormElement>(null)
   const { toast } = useToast()
-
-  useEffect(() => {
-    if (open) {
-      // Ensure bucket exists when opening the modal
-      ensureBucketExists("user_documents").catch((error) => {
-        console.error("Error ensuring bucket exists:", error)
-        toast({
-          title: "Storage Error",
-          description: "There was an error setting up storage. File uploads may not work.",
-          variant: "destructive",
-        })
-      })
-    }
-  }, [open, toast])
 
   const handleOpenChange = (newOpen: boolean) => {
     setOpen(newOpen)
@@ -46,6 +34,10 @@ export function AddBusinessPlanModal() {
 
       if (file) {
         formData.set("file", file)
+      }
+      formData.set("nominee_access", nomineeAccess)
+      if (nomineeAccess === "after_date" && accessDate) {
+        formData.set("access_date", accessDate)
       }
 
       const result = await addBusinessPlan(formData)
@@ -152,7 +144,7 @@ export function AddBusinessPlanModal() {
                   bucket="user_documents"
                   onFileChange={handleFileChange}
                   accept=".pdf,.jpg,.jpeg,.png"
-                  maxSize={5 * 1024 * 1024} // 5MB
+                  maxSize={5 * 1024 * 1024}
                 />
                 {file && (
                   <p className="text-xs text-green-600">Selected: {file.name}</p>

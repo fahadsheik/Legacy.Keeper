@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server"
-import { createServerClient } from "@/lib/supabase/server"
-import { cookies } from "next/headers"
+import { getAuthenticatedPocketBase } from "@/lib/pocketbase/client"
+import { getUserFromCookie } from "@/lib/pocketbase/auth"
 
 // Mark this route as dynamic
 export const dynamic = 'force-dynamic'
@@ -8,94 +8,49 @@ export const dynamic = 'force-dynamic'
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json()
-    const {
-      title,
-      amount,
-      comment,
-      transaction_type,
-      details,
-      attachment,
-      recipient_email
-    } = body
+    const { title, amount, comment, transaction_type, details, attachment, recipient_email } = body
 
-    console.log("[Create Request] Incoming data:", body)
+    if (!title) return NextResponse.json({ error: "Title is required" }, { status: 400 })
+    if (!amount || isNaN(Number(amount))) return NextResponse.json({ error: "Valid amount is required" }, { status: 400 })
+    if (!recipient_email) return NextResponse.json({ error: "Recipient email is required" }, { status: 400 })
 
-    // Validate required fields
-    if (!title) {
-      return NextResponse.json({ error: "Title is required" }, { status: 400 })
-    }
-
-    if (!amount || isNaN(Number(amount))) {
-      return NextResponse.json({ error: "Valid amount is required" }, { status: 400 })
-    }
-
-    if (!recipient_email) {
-      return NextResponse.json({ error: "Recipient email is required" }, { status: 400 })
-    }
-
-    // Get sender from session
-    const cookieStore = cookies()
-    const supabase = createServerClient()
-    const {
-      data: { session },
-    } = await supabase.auth.getSession()
-    if (!session) {
-      console.error("[Create Request] Unauthorized: No session")
+    const user = await getUserFromCookie()
+    if (!user) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
     }
-    const sender_id = session.user.id
 
-    // Debug: First check if the email exists at all
-    const { data: allUsers, error: allUsersError } = await supabase
-      .from("users")
-      .select("email")
-    
-    console.log("[Create Request] All users in database:", allUsers)
-    console.log("[Create Request] Looking for email:", recipient_email)
+    const pb = await getAuthenticatedPocketBase()
 
     // Look up recipient by email
-    const { data: recipient, error: recipientError } = await supabase
-      .from("users")
-      .select("id, email")
-      .eq("email", recipient_email.trim())
-      .maybeSingle()
+    const recipients = await pb.collection("users").getFullList({
+      filter: `email = "${recipient_email.trim()}"`,
+    })
 
-    console.log("[Create Request] Recipient lookup result:", { recipient, recipientError })
-
-    if (recipientError) {
-      console.error("[Create Request] Recipient lookup error:", recipientError)
-      return NextResponse.json({ error: "Database error" }, { status: 500 })
-    }
-
-    if (!recipient) {
-      console.error("[Create Request] Recipient not found:", recipient_email)
-      return NextResponse.json({ 
-        error: "Recipient not found", 
-        message: "The email address you entered is not registered in our system. Please check the email address and try again."
+    if (!recipients.length) {
+      return NextResponse.json({
+        error: "Recipient not found",
+        message: "The email address you entered is not registered in our system.",
       }, { status: 404 })
     }
 
-    // Insert request with validated amount
-    const { error: insertError } = await supabase.from("requests").insert({
-      user_id: sender_id,
+    const recipient = recipients[0]
+
+    await pb.collection("requests").create({
+      user_id: user.id,
       recipient_id: recipient.id,
       title,
-      amount: Number(amount), // Convert to number
+      amount: Number(amount),
       comment: comment || null,
       status: "pending",
-      transaction_type,
+      transaction_type: transaction_type || null,
       details: details || null,
-      attachment: attachment || null,
+      attachment_url: attachment || null,
       date: new Date().toISOString().slice(0, 10),
     })
-    if (insertError) {
-      console.error("[Create Request] Insert error:", insertError)
-      return NextResponse.json({ error: insertError.message }, { status: 500 })
-    }
-    console.log("[Create Request] Success")
+
     return NextResponse.json({ success: true })
-  } catch (e) {
+  } catch (e: any) {
     console.error("[Create Request] Server error:", e)
-    return NextResponse.json({ error: "Server error" }, { status: 500 })
+    return NextResponse.json({ error: e.message || "Server error" }, { status: 500 })
   }
-} 
+}

@@ -1,79 +1,105 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createAdminClient } from "@/lib/supabase/admin";
-import { v4 as uuidv4 } from "uuid";
+import { getAuthenticatedPocketBase } from "@/lib/pocketbase/client";
 
-// Mark this route as dynamic
 export const dynamic = 'force-dynamic'
 
 export async function POST(request: NextRequest) {
   try {
-    const { nomineeEmail, nomineeName, requestedSections, message } = await request.json();
-    console.log("[DEBUG] Incoming request:", { nomineeEmail, nomineeName, requestedSections, message });
-    if (!nomineeEmail || !requestedSections?.length) {
-      console.log("[DEBUG] Missing required fields");
-      return NextResponse.json({ error: "Missing required fields" }, { status: 400 });
-    }
-    const supabase = createAdminClient();
+    const body = await request.json();
 
-    // Find nominee by email
-    const { data: nominee, error: nomineeError } = await supabase
-      .from("nominees")
-      .select("id, user_id, name, email")
-      .eq("email", nomineeEmail)
-      .maybeSingle();
-    console.log('[API Debug] nominee:', nominee, 'error:', nomineeError);
+    // Support two call shapes:
+    // 1. { token, section, message }           — from nominee-view page (single section)
+    // 2. { nomineeEmail, requestedSections, message } — from permission-required-client (multi-section)
+    const { token, section, nomineeEmail, requestedSections, message } = body;
+
+    const pb = await getAuthenticatedPocketBase();
+
+    let nominee: any = null;
+
+    if (token) {
+      // Look up by invitation token
+      const results = await pb.collection("nominees").getFullList({
+        filter: `invitation_token = "${token}" && status = "accepted"`,
+      });
+      if (results.length) nominee = results[0];
+    } else if (nomineeEmail) {
+      // Look up by email
+      const results = await pb.collection("nominees").getFullList({
+        filter: `email = "${nomineeEmail}" && status = "accepted"`,
+      });
+      if (results.length) nominee = results[0];
+    }
+
     if (!nominee) {
-      console.log("[DEBUG] Nominee not found");
-      return NextResponse.json({ error: "Nominee not found" }, { status: 404 });
+      return NextResponse.json({ error: "Nominee not found or invalid token" }, { status: 404 });
     }
 
-    // Find all trustees for the invitor (user_id)
-    const { data: trustees, error: trusteesError } = await supabase
-      .from("trustees")
-      .select("id, email")
-      .eq("user_id", nominee.user_id);
-    console.log('[API Debug] trustees:', trustees, 'error:', trusteesError);
+    // Normalise sections to an array
+    const sections: string[] = Array.isArray(requestedSections)
+      ? requestedSections
+      : section
+      ? [section]
+      : [];
 
-    if (!trustees || trustees.length === 0) {
-      console.log("[DEBUG] No trustees found for invitor");
-      return NextResponse.json({ error: "No trustees found for invitor" }, { status: 404 });
+    if (sections.length === 0) {
+      return NextResponse.json({ error: "No sections specified" }, { status: 400 });
     }
 
-    // For each trustee, get the user_id from the users table and insert notification
-    for (const trustee of trustees) {
-      const { data: trusteeUser, error: trusteeUserError } = await supabase
-        .from("users")
-        .select("id")
-        .eq("email", trustee.email)
-        .single();
-      if (trusteeUser && trusteeUser.id) {
-        const { error: notifError } = await supabase
-          .from("notifications")
-          .insert({
-            user_id: trusteeUser.id,
-            type: "invitation_received",
-            title: "Nominee Access Request",
-            message: `${nomineeName} (${nomineeEmail}) requested access to: ${requestedSections.join(", ")}.`,
-            data: {
-              nomineeId: nominee.id,
-              nomineeName,
-              nomineeEmail,
-              requestedSections,
-              message,
-              invitorId: nominee.user_id,
-            },
-            created_at: new Date().toISOString(),
-            read: false,
-          });
-        console.log('[API Debug] notification insert for trustee:', trusteeUser.id, 'error:', notifError);
-      } else {
-        console.log('[API Debug] No user found for trustee email:', trustee.email, 'error:', trusteeUserError);
-      }
+    const ownerId = nominee.user_id;
+
+    // Request MUST go to trustee only — never fall back to owner
+    // Find the accepted trustee record for this owner
+    const trustees = await pb.collection("trustees").getFullList({
+      filter: `user_id = "${ownerId}" && status = "accepted"`,
+    });
+
+    if (trustees.length === 0) {
+      return NextResponse.json(
+        { error: "No trustee found for this account. Please contact the account owner." },
+        { status: 404 }
+      );
     }
+
+    const trusteeRecord = trustees[0];
+
+    // Try to find the trustee's user account — they may not have registered yet
+    let trusteeUserId: string | null = null;
+    try {
+      const trusteeUsers = await pb.collection("users").getFullList({
+        filter: `email = "${trusteeRecord.email}"`,
+      });
+      if (trusteeUsers.length > 0) trusteeUserId = trusteeUsers[0].id;
+    } catch {}
+
+    const sectionLabel = sections.length === 1 ? `"${sections[0]}"` : `${sections.length} sections`;
+
+    // Store notification — use trustee's user ID if they have an account,
+    // otherwise store against the owner's ID with trusteeEmail in data so
+    // the trustee hub can still find it by querying via trustee record
+    const notifUserId = trusteeUserId ?? ownerId;
+
+    await pb.collection("notifications").create({
+      user_id: notifUserId,
+      title: "Access Request from Nominee",
+      message: `${nominee.name} is requesting access to ${sectionLabel}.${message ? ` Message: ${message}` : ""}`,
+      type: "nominee_request",
+      is_read: false,
+      data: JSON.stringify({
+        nomineeId: nominee.id,
+        nomineeName: nominee.name,
+        nomineeEmail: nominee.email,
+        nomineeToken: nominee.invitation_token ?? token ?? "",
+        requestedSections: sections,
+        ownerId,
+        trusteeId: trusteeRecord.id,
+        trusteeEmail: trusteeRecord.email,
+        storedForOwner: !trusteeUserId, // flag so hub knows to look under owner ID
+      }),
+    });
 
     return NextResponse.json({ success: true });
   } catch (error) {
-    console.error("[DEBUG] Error in request-access:", error);
+    console.error("[request-access] Error:", error);
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });
   }
-} 
+}

@@ -2,6 +2,7 @@ import Image from "next/image"
 import Link from "next/link"
 import { Button } from "@/components/ui/button"
 import { Target, Eye } from "lucide-react"
+import { ResponsiveGrid } from "@/components/layout/responsive-grid"
 
 export function AboutHero() {
   return (
@@ -23,14 +24,14 @@ export function AboutHero() {
         </div>
 
         {/* Mission and Vision */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-16">
+        <ResponsiveGrid cols={{ mobile: 1, tablet: 2, desktop: 2 }} gap="md" className="mb-16">
           {/* Mission */}
-          <div className="bg-white border border-green-100 rounded-lg p-8">
+          <div className="bg-white border border-green-100 rounded-lg p-6 sm:p-8">
             <div className="flex items-center mb-4">
-              <Target className="h-8 w-8 text-green-600 mr-3" />
-              <h2 className="text-2xl font-bold text-green-700">Our Mission</h2>
+              <Target className="h-7 w-7 sm:h-8 sm:w-8 text-green-600 mr-3" />
+              <h2 className="text-xl sm:text-2xl font-bold text-green-700">Our Mission</h2>
             </div>
-            <p className="text-gray-700">
+            <p className="text-sm sm:text-base text-gray-700">
               Our mission is to empower families with the tools and knowledge they need to plan better, communicate
               openly, and manage critical life information securely. By doing so, we aim to reduce family disputes,
               ensure smoother transitions during emergencies, and foster stronger connections among loved ones.
@@ -38,19 +39,19 @@ export function AboutHero() {
           </div>
 
           {/* Vision */}
-          <div className="bg-white border border-yellow-100 rounded-lg p-8">
+          <div className="bg-white border border-yellow-100 rounded-lg p-6 sm:p-8">
             <div className="flex items-center mb-4">
-              <Eye className="h-8 w-8 text-yellow-600 mr-3" />
-              <h2 className="text-2xl font-bold text-yellow-700">Our Vision</h2>
+              <Eye className="h-7 w-7 sm:h-8 sm:w-8 text-yellow-600 mr-3" />
+              <h2 className="text-xl sm:text-2xl font-bold text-yellow-700">Our Vision</h2>
             </div>
-            <p className="text-gray-700">
+            <p className="text-sm sm:text-base text-gray-700">
               We envision a world where every family is prepared for life's uncertainties—where communication is
               seamless, disputes are minimized, and critical information is always accessible when needed. Our ultimate
               goal is to create a society where technology bridges gaps in trust and planning, transforming how families
               live and thrive together.
             </p>
           </div>
-        </div>
+        </ResponsiveGrid>
 
         {/* Who We Are */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-8 items-center mb-12">
@@ -75,12 +76,12 @@ export function AboutHero() {
               to help families stay connected, organized, and prepared for life's uncertainties by leveraging the power
               of technology in a meaningful way.
             </p>
-            <div className="flex gap-4">
-              <Link href="/register">
-                <Button className="bg-blue-900 hover:bg-blue-800">Register Now</Button>
+            <div className="flex flex-col sm:flex-row gap-4">
+              <Link href="/register" className="w-full sm:w-auto">
+                <Button className="w-full sm:w-auto bg-blue-900 hover:bg-blue-800 min-h-[44px]">Register Now</Button>
               </Link>
-              <Link href="/contact-us">
-                <Button variant="outline" className="border-blue-300 text-blue-700">
+              <Link href="/contact-us" className="w-full sm:w-auto">
+                <Button variant="outline" className="w-full sm:w-auto border-blue-300 text-blue-700 min-h-[44px]">
                   Contact Us
                 </Button>
               </Link>

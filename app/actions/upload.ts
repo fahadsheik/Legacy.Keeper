@@ -1,104 +1,96 @@
 "use server"
 
-import { createAdminClient } from "@/lib/supabase/admin"
+import { getAuthenticatedPocketBase } from "@/lib/pocketbase/client"
+import { uploadFile as pbUploadFile, getFileUrl } from "@/lib/pocketbase/storage"
 import { revalidatePath } from "next/cache"
 
+/**
+ * Upload a file to a PocketBase record's file field.
+ *
+ * collection  — PocketBase collection name (e.g. "transactions")
+ * recordId    — ID of the record to attach the file to
+ * fieldName   — name of the file field on the record
+ * fileContent — raw file bytes
+ * filename    — original filename (used as the stored name)
+ * contentType — MIME type of the file
+ */
 export async function uploadFile(
-  bucketName: string,
-  filePath: string,
+  collection: string,
+  recordId: string,
+  fieldName: string,
   fileContent: ArrayBuffer,
+  filename: string,
   contentType: string,
 ): Promise<{ success: boolean; url?: string; error?: string }> {
   try {
-    if (!bucketName || !filePath) {
-      return { success: false, error: "Missing bucket name or file path" }
+    if (!collection || !recordId || !fieldName) {
+      return { success: false, error: "Missing collection, record ID, or field name" }
     }
 
-    const supabase = createAdminClient()
+    const blob = new Blob([fileContent], { type: contentType })
+    const file = new File([blob], filename, { type: contentType })
 
-    // Check if bucket exists
-    const { data: buckets, error: bucketsError } = await supabase.storage.listBuckets()
+    const result = await pbUploadFile(collection, recordId, fieldName, file, filename)
 
-    if (bucketsError) {
-      console.error("Error checking buckets:", bucketsError)
-      return { success: false, error: bucketsError.message }
+    if (!result.success) {
+      return result
     }
 
-    if (!buckets.some((bucket) => bucket.name === bucketName)) {
-      console.error(`Bucket "${bucketName}" not found`)
-      return { success: false, error: "Bucket not found" }
-    }
-
-    // Upload the file using admin privileges
-    const { data, error } = await supabase.storage.from(bucketName).upload(filePath, fileContent, {
-      contentType,
-      upsert: true,
-    })
-
-    if (error) {
-      console.error("Server upload error:", error)
-      return { success: false, error: error.message }
-    }
-
-    // Get the public URL
-    const {
-      data: { publicUrl },
-    } = supabase.storage.from(bucketName).getPublicUrl(filePath)
-
-    // Revalidate all paths that might display this file
+    // Revalidate paths that may display uploaded files
     revalidatePath("/dashboard/transactions")
     revalidatePath("/dashboard/insurance")
     revalidatePath("/dashboard/business-plans")
     revalidatePath("/dashboard/health-records")
 
-    return { success: true, url: publicUrl }
+    return result
   } catch (error: any) {
     console.error("Server upload error:", error)
     return { success: false, error: error.message || "Unknown error occurred during upload" }
   }
 }
 
-// Update user's government ID URL
+/** Update user's government ID file on the users collection record. */
 export async function updateUserGovernmentId(
   userId: string,
-  url: string,
-): Promise<{ success: boolean; error?: string }> {
+  fileContent: ArrayBuffer,
+  filename: string,
+  contentType: string,
+): Promise<{ success: boolean; url?: string; error?: string }> {
   try {
     if (!userId) {
       return { success: false, error: "User ID is required" }
     }
 
-    const supabase = createAdminClient()
+    const blob = new Blob([fileContent], { type: contentType })
+    const file = new File([blob], filename, { type: contentType })
 
-    const { error } = await supabase.from("users").update({ government_id_url: url }).eq("id", userId)
-
-    if (error) {
-      return { success: false, error: error.message }
-    }
-
-    return { success: true }
+    return await pbUploadFile("users", userId, "government_id_url", file, filename)
   } catch (error: any) {
     return { success: false, error: error.message || "Unknown error occurred" }
   }
 }
 
-// Update transaction attachment URL
+/** Update a transaction's attachment file. */
 export async function updateTransactionAttachment(
   transactionId: string | undefined,
-  url: string | null,
-): Promise<{ success: boolean; error?: string }> {
+  fileContent: ArrayBuffer | null,
+  filename: string = "",
+  contentType: string = "",
+): Promise<{ success: boolean; url?: string; error?: string }> {
   try {
     if (!transactionId) return { success: false, error: "Transaction ID is required" }
 
-    const supabase = createAdminClient()
-
-    const { error } = await supabase.from("transactions").update({ attachment_url: url }).eq("id", transactionId)
-
-    if (error) {
-      return { success: false, error: error.message }
+    if (!fileContent) {
+      // Clear the attachment by updating with an empty value
+      const pb = await getAuthenticatedPocketBase()
+      await pb.collection("transactions").update(transactionId, { attachment_url: null })
+      return { success: true }
     }
 
-    return { success: true }
+    const blob = new Blob([fileContent], { type: contentType })
+    const file = new File([blob], filename, { type: contentType })
+
+    return await pbUploadFile("transactions", transactionId, "attachment_url", file, filename)
   } catch (error: any) {
     return { success: false, error: error.message || "Unknown error occurred" }
   }

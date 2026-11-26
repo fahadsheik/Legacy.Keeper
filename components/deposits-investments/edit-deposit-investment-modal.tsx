@@ -9,15 +9,15 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { Calendar } from "@/components/ui/calendar"
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
-import { CalendarIcon } from "lucide-react"
-import { format } from "date-fns"
-import { cn } from "@/lib/utils"
 import { FileUpload } from "@/components/file-upload"
 import { updateDepositInvestment } from "@/app/actions/deposits-investments"
+import { getUserContacts } from "@/app/actions/contacts"
+import type { Contact } from "@/app/actions/contacts"
 import { useToast } from "@/components/ui/use-toast"
-import type { DepositInvestment } from "@/lib/supabase/database.types"
+import { useSuccessModal } from "@/components/providers/success-modal-provider"
+import type { DepositInvestment } from "@/lib/pocketbase/types"
+import { isFutureDate } from "@/lib/utils/age-validation"
+import { ContactAutocomplete } from "@/components/ui/contact-autocomplete"
 
 interface EditDepositInvestmentModalProps {
   isOpen: boolean
@@ -37,8 +37,8 @@ export function EditDepositInvestmentModal({
   const [investmentType, setInvestmentType] = useState<string>(depositInvestment.investment_type)
   const [description, setDescription] = useState(depositInvestment.description || "")
   const [paidTo, setPaidTo] = useState(depositInvestment.paid_to || "")
-  const [date, setDate] = useState<Date | undefined>(
-    depositInvestment.date ? new Date(depositInvestment.date) : undefined,
+  const [date, setDate] = useState<string>(
+    depositInvestment.date ? new Date(depositInvestment.date).toISOString().split('T')[0] : new Date().toISOString().split('T')[0]
   )
   const [maturityDate, setMaturityDate] = useState<Date | undefined>(
     depositInvestment.maturity_date ? new Date(depositInvestment.maturity_date) : undefined,
@@ -53,7 +53,9 @@ export function EditDepositInvestmentModal({
   const [attachment, setAttachment] = useState<File | null>(null)
   const [removeAttachment, setRemoveAttachment] = useState(false)
   const [isSubmitting, setIsSubmitting] = useState(false)
+  const [contacts, setContacts] = useState<Contact[]>([])
   const { toast } = useToast()
+  const { showSuccess } = useSuccessModal()
 
   // Update state when depositInvestment changes
   useEffect(() => {
@@ -62,7 +64,7 @@ export function EditDepositInvestmentModal({
     setInvestmentType(depositInvestment.investment_type)
     setDescription(depositInvestment.description || "")
     setPaidTo(depositInvestment.paid_to || "")
-    setDate(depositInvestment.date ? new Date(depositInvestment.date) : undefined)
+    setDate(depositInvestment.date ? new Date(depositInvestment.date).toISOString().split('T')[0] : new Date().toISOString().split('T')[0])
     setMaturityDate(depositInvestment.maturity_date ? new Date(depositInvestment.maturity_date) : undefined)
     setInterestRate(depositInvestment.interest_rate !== null ? depositInvestment.interest_rate.toString() : "")
     setExpectedReturns(depositInvestment.expected_returns !== null ? depositInvestment.expected_returns.toString() : "")
@@ -70,6 +72,14 @@ export function EditDepositInvestmentModal({
     setAttachment(null)
     setRemoveAttachment(false)
   }, [depositInvestment])
+
+  useEffect(() => {
+    if (isOpen) {
+      getUserContacts().then((res) => {
+        if (res.success) setContacts(res.contacts)
+      })
+    }
+  }, [isOpen])
 
   const handleRemoveAttachment = () => {
     setAttachment(null)
@@ -87,7 +97,7 @@ export function EditDepositInvestmentModal({
       formData.append("investmentType", investmentType)
       formData.append("description", description)
       formData.append("paidTo", paidTo)
-      formData.append("date", date ? date.toISOString() : new Date().toISOString())
+      formData.append("date", date)
       if (attachment && attachment.size > 0) {
         formData.append("attachment", attachment)
       }
@@ -98,12 +108,9 @@ export function EditDepositInvestmentModal({
       const result = await updateDepositInvestment(depositInvestment.id, formData)
 
       if (result.success) {
-        toast({
-          title: "Success",
-          description: "Deposit/Investment updated successfully",
-        })
-        onSuccess()
         onClose()
+        showSuccess("Investment Updated Successfully")
+        onSuccess()
       } else {
         toast({
           title: "Error",
@@ -170,27 +177,27 @@ export function EditDepositInvestmentModal({
             </div>
             <div className="space-y-2">
               <Label htmlFor="paidTo">Paid to</Label>
-              <Input id="paidTo" value={paidTo} onChange={(e) => setPaidTo(e.target.value)} />
+              <ContactAutocomplete
+                id="paidTo"
+                contacts={contacts}
+                value={paidTo}
+                onChange={setPaidTo}
+                placeholder="Enter name or email"
+                cacheKey="paid_to"
+              />
             </div>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="space-y-2">
-              <Label>Investment Date</Label>
-              <Popover>
-                <PopoverTrigger asChild>
-                  <Button
-                    variant="outline"
-                    className={cn("w-full justify-start text-left font-normal", !date && "text-muted-foreground")}
-                  >
-                    <CalendarIcon className="mr-2 h-4 w-4" />
-                    {date ? format(date, "PPP") : <span>Pick a date</span>}
-                  </Button>
-                </PopoverTrigger>
-                <PopoverContent className="w-auto p-0">
-                  <Calendar mode="single" selected={date} onSelect={setDate} initialFocus />
-                </PopoverContent>
-              </Popover>
+              <Label htmlFor="date">Investment Date</Label>
+              <Input
+                id="date"
+                type="date"
+                value={date}
+                onChange={(e) => setDate(e.target.value)}
+                max={new Date().toISOString().split('T')[0]}
+              />
             </div>
           </div>
 

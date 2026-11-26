@@ -1,12 +1,14 @@
 "use client"
 
 import type React from "react"
+import { useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Label } from "@/components/ui/label"
-import type { Reminder } from "@/lib/supabase/database.types"
+import type { Reminder } from "@/lib/pocketbase/types"
 import { formatDate } from "@/lib/utils"
 import { FileText } from "lucide-react"
+import { FileViewerModal } from "@/components/file-viewer-modal"
 
 interface ViewReminderModalProps {
   reminder: Reminder
@@ -14,7 +16,9 @@ interface ViewReminderModalProps {
 }
 
 export function ViewReminderModal({ reminder, onClose }: ViewReminderModalProps) {
+  const [viewerUrl, setViewerUrl] = useState<string | null>(null)
   return (
+    <>
     <Dialog open={true} onOpenChange={(open) => !open && onClose()}>
       <DialogContent className="sm:max-w-[500px]">
         <DialogHeader>
@@ -51,15 +55,14 @@ export function ViewReminderModal({ reminder, onClose }: ViewReminderModalProps)
               <Label>Attachment</Label>
               <div className="text-sm">
                 {reminder.attachment_url ? (
-                  <a
-                    href={reminder.attachment_url}
-                    target="_blank"
-                    rel="noopener noreferrer"
+                  <button
+                    type="button"
+                    onClick={() => setViewerUrl(reminder.attachment_url!)}
                     className="flex items-center gap-2 text-blue-600 hover:underline"
                   >
                     <FileText className="h-4 w-4" />
                     View Attachment
-                  </a>
+                  </button>
                 ) : (
                   <span className="text-muted-foreground">No file attached</span>
                 )}
@@ -73,5 +76,7 @@ export function ViewReminderModal({ reminder, onClose }: ViewReminderModalProps)
         </div>
       </DialogContent>
     </Dialog>
+    {viewerUrl && <FileViewerModal url={viewerUrl} title="Attachment" onClose={() => setViewerUrl(null)} />}
+    </>
   )
 } 

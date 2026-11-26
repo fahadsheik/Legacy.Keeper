@@ -12,6 +12,7 @@ import { Badge } from "@/components/ui/badge"
 import { X, Loader2 } from "lucide-react"
 import { updateSpecialMessage, getUsers } from "@/app/actions/special-messages"
 import { useToast } from "@/components/ui/use-toast"
+import { FileViewerModal } from "@/components/file-viewer-modal"
 
 interface EditMessageModalProps {
   open: boolean
@@ -28,6 +29,7 @@ export function EditMessageModal({ open, onOpenChange, message, onMessageUpdated
   const [selectedUsers, setSelectedUsers] = useState<any[]>(message.recipients || [])
   const [selectedFile, setSelectedFile] = useState<File | null>(null)
   const [currentAttachmentUrl, setCurrentAttachmentUrl] = useState<string | null>(message.attachment_url || null)
+  const [viewerCurrentAttachment, setViewerCurrentAttachment] = useState(false)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const { toast } = useToast()
 
@@ -102,6 +104,7 @@ export function EditMessageModal({ open, onOpenChange, message, onMessageUpdated
   }
 
   return (
+    <>
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-[600px]">
         <DialogHeader>
@@ -210,7 +213,11 @@ export function EditMessageModal({ open, onOpenChange, message, onMessageUpdated
                 )}
                 {!selectedFile && currentAttachmentUrl && (
                   <div className="mt-2 flex items-center">
-                    <a href={currentAttachmentUrl} target="_blank" rel="noopener noreferrer" className="text-blue-600 underline text-sm">View Current Attachment</a>
+                    <button
+                      type="button"
+                      onClick={() => setViewerCurrentAttachment(true)}
+                      className="text-blue-600 underline text-sm"
+                    >View Current Attachment</button>
                   </div>
                 )}
               </div>
@@ -234,5 +241,9 @@ export function EditMessageModal({ open, onOpenChange, message, onMessageUpdated
         </DialogFooter>
       </DialogContent>
     </Dialog>
+    {viewerCurrentAttachment && currentAttachmentUrl && (
+      <FileViewerModal url={currentAttachmentUrl} title="Attachment" onClose={() => setViewerCurrentAttachment(false)} />
+    )}
+    </>
   )
 } 

@@ -3,22 +3,20 @@
 import type React from "react"
 
 import { useState, useEffect } from "react"
-import { X, Calendar, Upload } from "lucide-react"
+import { X, Upload } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
-import { Calendar as CalendarComponent } from "@/components/ui/calendar"
-import { cn } from "@/lib/utils"
-import { format, parseISO } from "date-fns"
-import { createClient } from "@/lib/supabase/client"
-import type { Tables } from "@/lib/supabase/database.types"
-import { ensureBucketExists } from "@/lib/supabase/ensure-bucket"
-import { uploadFile, updateTransactionAttachment } from "@/app/actions/upload"
+import { getPocketBase } from "@/lib/pocketbase/client"
+import { getUser } from "@/lib/pocketbase/auth"
+import type { Tables } from "@/lib/pocketbase/types"
 import { toast } from "@/components/ui/use-toast"
+import { isFutureDate } from "@/lib/utils/age-validation"
+import { FileViewerModal } from "@/components/file-viewer-modal"
+import { uploadFileToPocketBase } from "@/lib/upload-file"
 
 interface EditTransactionModalProps {
   transaction: Tables<"transactions">
@@ -29,15 +27,16 @@ interface EditTransactionModalProps {
 
 export function EditTransactionModal({ transaction, isOpen, onClose, onSave }: EditTransactionModalProps) {
   const [editedTransaction, setEditedTransaction] = useState<Tables<"transactions">>(transaction)
-  const [date, setDate] = useState<Date>(parseISO(transaction.date))
+  const [date, setDate] = useState<string>(transaction.date.split('T')[0])
   const [fileName, setFileName] = useState("")
   const [selectedFile, setSelectedFile] = useState<File | null>(null)
   const [uploading, setUploading] = useState(false)
   const [existingAttachment, setExistingAttachment] = useState(transaction.attachment_url)
+  const [viewerUrl, setViewerUrl] = useState<string | null>(null)
 
   useEffect(() => {
     setEditedTransaction(transaction)
-    setDate(parseISO(transaction.date))
+    setDate(transaction.date.split('T')[0])
     setExistingAttachment(transaction.attachment_url)
   }, [transaction])
 
@@ -48,62 +47,20 @@ export function EditTransactionModal({ transaction, isOpen, onClose, onSave }: E
     }))
   }
 
-  const handleDateSelect = (selectedDate: Date | undefined) => {
-    if (selectedDate) {
-      setDate(selectedDate)
-      handleInputChange("date", selectedDate.toISOString())
-    }
-  }
-
-  const handleFileUpload = async (file: File): Promise<string | null> => {
-    try {
-      setUploading(true)
-      const supabase = createClient()
-
-      // Get the current user
-      const {
-        data: { user },
-      } = await supabase.auth.getUser()
-      if (!user) return null
-
-      // Ensure the bucket exists
-      const bucketExists = await ensureBucketExists("user_documents")
-      if (!bucketExists) {
-        throw new Error("Could not access or create storage bucket")
-      }
-
-      // Generate file path
-      const fileExt = file.name.split(".").pop()
-      const fileName = `${user.id}_${Math.random().toString(36).substring(2)}.${fileExt}`
-      const filePath = `transaction_receipts/${fileName}`
-
-      // Convert file to ArrayBuffer for server upload
-      const arrayBuffer = await file.arrayBuffer()
-
-      // Use server action to upload file
-      const result = await uploadFile("user_documents", filePath, arrayBuffer, file.type)
-
-      if (!result.success || !result.url) {
-        throw new Error(result.error || "Failed to upload file")
-      }
-
-      return result.url
-    } catch (error: any) {
-      console.error("Error uploading file:", error)
-      toast({
-        title: "Upload failed",
-        description: error.message || "An error occurred during file upload",
-        variant: "destructive",
-      })
-      return null
-    } finally {
-      setUploading(false)
-    }
+  const handleDateChange = (dateString: string) => {
+    setDate(dateString)
+    const isoDate = new Date(dateString + 'T00:00:00').toISOString()
+    handleInputChange("date", isoDate)
   }
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files.length > 0) {
       const file = e.target.files[0]
+      if (file.size > 10 * 1024 * 1024) {
+        toast({ title: "File too large", description: "Maximum file size is 10 MB.", variant: "destructive" })
+        e.target.value = ""
+        return
+      }
       setFileName(file.name)
       setSelectedFile(file)
     }
@@ -111,24 +68,45 @@ export function EditTransactionModal({ transaction, isOpen, onClose, onSave }: E
 
   const handleSubmit = async () => {
     try {
+      setUploading(true)
+      const pb = getPocketBase()
+
+      // Upload new file if selected
+      let resolvedAttachmentUrl = existingAttachment
       if (selectedFile) {
-        const fileUrl = await handleFileUpload(selectedFile)
-        if (fileUrl) {
-          editedTransaction.attachment_url = fileUrl
-        }
-      } else if (existingAttachment === null && transaction.attachment_url) {
-        // If attachment was removed, update the transaction record
-        await updateTransactionAttachment(transaction.id, null)
+        resolvedAttachmentUrl = await uploadFileToPocketBase(selectedFile)
+      } else if (existingAttachment === null) {
+        resolvedAttachmentUrl = null
       }
 
-      onSave(editedTransaction)
+      const updateData = {
+        name: editedTransaction.name || "",
+        amount: editedTransaction.amount || 0,
+        transaction_type: editedTransaction.transaction_type || "Paid",
+        payment_mode: editedTransaction.payment_mode || "",
+        date: editedTransaction.date || new Date().toISOString(),
+        description: editedTransaction.description || null,
+        attachment_url: resolvedAttachmentUrl,
+        updated_at: new Date().toISOString(),
+      }
+
+      const data = await pb.collection("transactions").update(editedTransaction.id, updateData)
+
+      const resolved: Tables<"transactions"> = {
+        ...(data as unknown as Tables<"transactions">),
+        attachment_url: resolvedAttachmentUrl,
+      }
+
+      onSave(resolved)
     } catch (error: any) {
       console.error("Error submitting transaction:", error)
       toast({
         title: "Error",
-        description: "Failed to save transaction. Please try again.",
+        description: error.message || "Failed to save transaction. Please try again.",
         variant: "destructive",
       })
+    } finally {
+      setUploading(false)
     }
   }
 
@@ -141,6 +119,7 @@ export function EditTransactionModal({ transaction, isOpen, onClose, onSave }: E
   }
 
   return (
+    <>
     <Dialog open={isOpen} onOpenChange={onClose}>
       <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto p-0 sm:rounded-lg">
         <DialogHeader className="sticky top-0 z-10 border-b bg-white px-6 py-4">
@@ -220,22 +199,14 @@ export function EditTransactionModal({ transaction, isOpen, onClose, onSave }: E
 
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="space-y-2">
-              <Label htmlFor="date">Date</Label>
-              <Popover>
-                <PopoverTrigger asChild>
-                  <Button
-                    id="date"
-                    variant={"outline"}
-                    className={cn("w-full justify-start text-left font-normal", !date && "text-muted-foreground")}
-                  >
-                    <Calendar className="mr-2 h-4 w-4" />
-                    {date ? format(date, "PPP") : <span>Pick a date</span>}
-                  </Button>
-                </PopoverTrigger>
-                <PopoverContent className="w-auto p-0">
-                  <CalendarComponent mode="single" selected={date} onSelect={handleDateSelect} initialFocus />
-                </PopoverContent>
-              </Popover>
+              <Label htmlFor="date">Transaction Date</Label>
+              <Input
+                id="date"
+                type="date"
+                value={date}
+                onChange={(e) => handleDateChange(e.target.value)}
+                max={new Date().toISOString().split('T')[0]}
+              />
             </div>
           </div>
 
@@ -279,6 +250,7 @@ export function EditTransactionModal({ transaction, isOpen, onClose, onSave }: E
                         target="_blank"
                         rel="noopener noreferrer"
                         className="text-xs text-blue-600 hover:underline"
+                        onClick={(e) => { e.preventDefault(); setViewerUrl(existingAttachment!) }}
                       >
                         View Attachment
                       </a>
@@ -334,5 +306,7 @@ export function EditTransactionModal({ transaction, isOpen, onClose, onSave }: E
         </div>
       </DialogContent>
     </Dialog>
+    {viewerUrl && <FileViewerModal url={viewerUrl} title="Attachment" onClose={() => setViewerUrl(null)} />}
+    </>
   )
 }

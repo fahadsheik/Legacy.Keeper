@@ -1,28 +1,9 @@
-"use server";
-import { createAdminClient } from "@/lib/supabase/admin";
+"use server"
 
-export async function ensureSpecialMessageBucket() {
-  const adminClient = createAdminClient();
-  const bucketName = "special-message-document";
-
-  // Check if the bucket exists
-  const { data: buckets, error: bucketsError } = await adminClient.storage.listBuckets();
-  if (bucketsError) {
-    console.error("Error checking buckets:", bucketsError);
-    return false;
-  }
-  if (buckets?.some((bucket) => bucket.name === bucketName)) {
-    return true;
-  }
-
-  // Create the bucket if it doesn't exist
-  const { error } = await adminClient.storage.createBucket(bucketName, {
-    public: false,
-    fileSizeLimit: 10485760, // 10MB
-  });
-  if (error) {
-    console.error("Error creating special message bucket:", error);
-    return false;
-  }
-  return true;
-} 
+/**
+ * PocketBase handles file storage natively via file fields on collection records.
+ * Bucket creation is not required — this is a no-op kept for backward compatibility.
+ */
+export async function ensureSpecialMessageBucket(): Promise<boolean> {
+  return true
+}

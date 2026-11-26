@@ -1,11 +1,12 @@
 "use client"
 
 import { useState } from "react"
-import { X, Download, Calendar, FileText, DollarSign, CreditCard, User } from "lucide-react"
+import { X, Calendar, FileText, CreditCard } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { format, parseISO } from "date-fns"
-import type { Tables } from "@/lib/supabase/database.types"
+import type { Tables } from "@/lib/pocketbase/types"
+import { FileViewerModal } from "@/components/file-viewer-modal"
 
 interface TransactionDetailsModalProps {
   transaction: Tables<"transactions">
@@ -13,16 +14,16 @@ interface TransactionDetailsModalProps {
   onClose: () => void
 }
 
-export function TransactionDetailsModal({ transaction, isOpen, onClose }: TransactionDetailsModalProps) {
-  const [loading, setLoading] = useState(false)
+const formatDate = (value: string | null | undefined, fmt: string) => {
+  if (!value) return "N/A"
+  try { return format(parseISO(value), fmt) } catch { return "N/A" }
+}
 
-  const handleDownloadReceipt = () => {
-    if (transaction.attachment_url) {
-      window.open(transaction.attachment_url, "_blank")
-    }
-  }
+export function TransactionDetailsModal({ transaction, isOpen, onClose }: TransactionDetailsModalProps) {
+  const [viewerUrl, setViewerUrl] = useState<string | null>(null)
 
   return (
+    <>
     <Dialog open={isOpen} onOpenChange={onClose}>
       <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto p-0 sm:rounded-lg">
         <DialogHeader className="sticky top-0 z-10 border-b bg-white px-6 py-4">
@@ -40,7 +41,7 @@ export function TransactionDetailsModal({ transaction, isOpen, onClose }: Transa
             <div className="flex items-center justify-between">
               <div>
                 <h3 className="text-lg font-medium">{transaction.name || "N/A"}</h3>
-                <p className="text-sm text-gray-500">{format(parseISO(transaction.date), "MMMM d, yyyy")}</p>
+                <p className="text-sm text-gray-500">{formatDate(transaction.date, "MMMM d, yyyy")}</p>
               </div>
               <div
                 className={`rounded-full px-3 py-1 text-sm font-medium ${
@@ -57,8 +58,8 @@ export function TransactionDetailsModal({ transaction, isOpen, onClose }: Transa
               <div className="space-y-1">
                 <h4 className="text-sm font-medium text-gray-500">Amount</h4>
                 <div className="flex items-center">
-                  <DollarSign className="mr-2 h-5 w-5 text-gray-400" />
-                  <p className="text-lg font-medium">₹{Number(transaction.amount).toLocaleString()}</p>
+                  <span className="mr-2 text-lg font-semibold text-gray-400">₹</span>
+                  <p className="text-lg font-medium">₹{Number(transaction.amount).toLocaleString("en-IN")}</p>
                 </div>
               </div>
 
@@ -74,7 +75,7 @@ export function TransactionDetailsModal({ transaction, isOpen, onClose }: Transa
                 <h4 className="text-sm font-medium text-gray-500">Date</h4>
                 <div className="flex items-center">
                   <Calendar className="mr-2 h-5 w-5 text-gray-400" />
-                  <p>{format(parseISO(transaction.date), "PPP")}</p>
+                  <p>{formatDate(transaction.date, "PPP")}</p>
                 </div>
               </div>
             </div>
@@ -87,38 +88,31 @@ export function TransactionDetailsModal({ transaction, isOpen, onClose }: Transa
                 </p>
               </div>
 
-              {transaction.attachment_url && (
-                <div className="space-y-1">
-                  <h4 className="text-sm font-medium text-gray-500">Receipt/Invoice</h4>
+              <div className="space-y-1">
+                <h4 className="text-sm font-medium text-gray-500">Receipt/Invoice</h4>
+                {transaction.attachment_url ? (
                   <div className="flex items-center justify-between rounded-md border p-3">
                     <div className="flex items-center">
                       <FileText className="mr-2 h-5 w-5 text-blue-500" />
                       <span className="text-sm">Attachment</span>
                     </div>
-                    <Button variant="outline" size="sm" className="text-blue-600" onClick={handleDownloadReceipt}>
-                      <Download className="mr-2 h-4 w-4" />
+                    <Button variant="outline" size="sm" className="text-blue-600" onClick={() => setViewerUrl(transaction.attachment_url!)}>
                       View
                     </Button>
                   </div>
-                </div>
-              )}
-            </div>
-          </div>
-
-          <div className="mt-6 border-t pt-6">
-            <div className="flex justify-between text-sm">
-              <div>
-                <p className="text-gray-500">Created</p>
-                <p>{format(parseISO(transaction.created_at), "PPP")}</p>
-              </div>
-              <div className="text-right">
-                <p className="text-gray-500">Last Updated</p>
-                <p>{format(parseISO(transaction.updated_at), "PPP")}</p>
+                ) : (
+                  <p className="rounded-md bg-gray-50 p-3 text-sm text-gray-400">No attachment</p>
+                )}
               </div>
             </div>
           </div>
         </div>
       </DialogContent>
     </Dialog>
+
+    {viewerUrl && (
+      <FileViewerModal url={viewerUrl} title="Receipt / Invoice" onClose={() => setViewerUrl(null)} />
+    )}
+  </>
   )
 }

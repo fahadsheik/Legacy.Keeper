@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { createAdminClient } from "@/lib/supabase/admin";
+import { getPocketBase } from "@/lib/pocketbase/client";
 import type { PricingResponse } from "@/types/pricing";
 
 // GET - Fetch all pricing plans
@@ -7,23 +7,15 @@ export async function GET(): Promise<
   NextResponse<PricingResponse | { error: string }>
 > {
   try {
-    const supabase = createAdminClient();
+    const pb = getPocketBase();
 
-    const { data: pricing, error } = await supabase
-      .from("pricing_plan")
-      .select("*")
-      .eq("is_active", true) // Only fetch active plans
-      .order("sort_order", { ascending: true }) // Order by sort_order
-      .order("created_at", { ascending: false });
+    const result = await pb.collection("pricing_plan").getList(1, 200, {
+      filter: 'is_active = true',
+      sort: "sort_order,-created",
+    });
 
-    if (error) {
-      console.error("Error fetching pricing:", error);
-      return NextResponse.json({ error: error.message }, { status: 500 });
-    }
-
-    // Ensure we return the correct format
     const response: PricingResponse = {
-      pricing: pricing || [],
+      pricing: result.items as any[],
     };
 
     return NextResponse.json(response);

@@ -1,12 +1,12 @@
 "use client";
 
-import { useEffect } from "react";
 import { useRouter } from "next/navigation";
-import { createClientComponentClient } from "@supabase/auth-helpers-nextjs";
+import { getPocketBase } from "@/lib/pocketbase/client";
 import { useState } from "react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { RegistrationForm } from "@/components/registration-form";
 import { LoginForm } from "@/components/login-form";
+import { ResponsiveContainer } from "@/components/layout/responsive-container";
 import Image from "next/image";
 import login_ss from "../public/login-ss.png";
 
@@ -14,21 +14,10 @@ export const dynamic = "force-dynamic";
 
 export default function Home() {
   const router = useRouter();
-  const supabase = createClientComponentClient();
   const [tab, setTab] = useState("register");
 
-  useEffect(() => {
-    const checkUser = async () => {
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
-      if (session) {
-        router.push("/dashboard");
-      }
-    };
-
-    checkUser();
-  }, [router, supabase]);
+  // Check if user is already logged in on client side (redirect handled by middleware/layout)
+  // Removed useEffect - authentication check should be in middleware or server component
 
   return (
     <main className="flex min-h-screen flex-col md:flex-row">
@@ -43,12 +32,12 @@ export default function Home() {
         />
       </div>
       {/* Right side with forms */}
-      <div className="flex w-full md:w-1/2 items-center justify-center p-6 bg-white">
-        <div className="w-full max-w-md space-y-8">
+      <div className="flex w-full md:w-1/2 items-center justify-center p-4 sm:p-6 bg-white">
+        <ResponsiveContainer maxWidth="md" padding="none" className="w-full">
           <Tabs value={tab} onValueChange={setTab} className="w-full">
-            <TabsList className="grid w-full grid-cols-2 mb-6">
-              <TabsTrigger value="register">Register</TabsTrigger>
-              <TabsTrigger value="login">Login</TabsTrigger>
+            <TabsList className="grid w-full grid-cols-2 mb-6 h-11">
+              <TabsTrigger value="register" className="h-full">Register</TabsTrigger>
+              <TabsTrigger value="login" className="h-full">Login</TabsTrigger>
             </TabsList>
             <TabsContent value="register">
               <RegistrationForm onSwitchToLogin={() => setTab("login")} />
@@ -57,7 +46,7 @@ export default function Home() {
               <LoginForm />
             </TabsContent>
           </Tabs>
-        </div>
+        </ResponsiveContainer>
       </div>
     </main>
   );

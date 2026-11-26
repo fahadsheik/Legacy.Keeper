@@ -21,6 +21,7 @@ import { Calendar as CalendarComponent } from "@/components/ui/calendar"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { format } from "date-fns"
 import { cn } from "@/lib/utils"
+import { isFutureDate } from "@/lib/utils/age-validation"
 
 interface AddAccountModalProps {
   isOpen: boolean
@@ -168,6 +169,7 @@ export function AddAccountModal({ isOpen, onClose, onSuccess, userId }: AddAccou
                   mode="single"
                   selected={date}
                   onSelect={(date) => date && setDate(date)}
+                  disabled={isFutureDate}
                   initialFocus
                 />
               </PopoverContent>

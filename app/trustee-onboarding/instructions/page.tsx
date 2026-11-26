@@ -1,9 +1,9 @@
 "use client"
 
+import { Suspense } from "react"
 import { useRouter, useSearchParams } from "next/navigation"
 import { Button } from "@/components/ui/button"
-import Image from "next/image"
-import { Suspense } from "react"
+import { Shield, CheckCircle2 } from "lucide-react"
 
 const steps = [
   [
@@ -26,70 +26,100 @@ const steps = [
 function TrusteeInstructionsContent() {
   const router = useRouter()
   const searchParams = useSearchParams()
-  const step = Number(searchParams.get("step") || 1)
+  const step = Math.min(Math.max(Number(searchParams.get("step") || 1), 1), steps.length)
+  const token = searchParams.get("token") ?? ""
+  const tokenParam = token ? `&token=${token}` : ""
 
   const handleNext = () => {
     if (step < steps.length) {
-      router.push(`/trustee-onboarding/instructions?step=${step + 1}`)
+      router.push(`/trustee-onboarding/instructions?step=${step + 1}${tokenParam}`)
     } else {
-      router.push("/trustee-onboarding/confirm")
+      router.push(token ? `/trustee-onboarding/confirm?token=${token}` : "/trustee-onboarding/confirm")
     }
   }
-  const handlePrev = () => {
+
+  const handleBack = () => {
     if (step > 1) {
-      router.push(`/trustee-onboarding/instructions?step=${step - 1}`)
+      router.push(`/trustee-onboarding/instructions?step=${step - 1}${tokenParam}`)
     } else {
-      router.push("/trustee-onboarding")
+      router.push(token ? `/trustee-onboarding?token=${token}` : "/trustee-onboarding")
     }
   }
 
   return (
     <div className="flex min-h-screen flex-col md:flex-row">
-      {/* Left side with globe */}
-      <div className="bg-blue-900 text-white p-8 flex flex-col justify-between md:w-2/5 min-h-[300px]">
-        <div className="mb-8">
-          <div className="flex items-center gap-2">
-            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" className="w-8 h-8">
-              <path d="M11.645 20.91l-.007-.003-.022-.012a15.247 15.247 0 01-.383-.218 25.18 25.18 0 01-4.244-3.17C4.688 15.36 2.25 12.174 2.25 8.25 2.25 5.322 4.714 3 7.688 3A5.5 5.5 0 0112 5.052 5.5 5.5 0 0116.313 3c2.973 0 5.437 2.322 5.437 5.25 0 3.925-2.438 7.111-4.739 9.256a25.175 25.175 0 01-4.244 3.17 15.247 15.247 0 01-.383.219l-.022.012-.007.004-.003.001a.752.752 0 01-.704 0l-.003-.001z" />
+      {/* Left panel — same as page 1 */}
+      <div
+        className="relative md:w-2/5 min-h-[260px] md:min-h-screen flex flex-col"
+        style={{ background: "linear-gradient(160deg, #0a2642 60%, #1a4a7a 100%)" }}
+      >
+        <div className="p-8 flex items-center gap-3 z-10">
+          <Shield className="w-7 h-7 text-white" />
+          <span className="text-white text-xl font-bold tracking-tight">Legacy Keeper</span>
+        </div>
+
+        <div className="flex-1 flex items-center justify-center overflow-hidden relative">
+          <div className="absolute inset-0 flex items-center justify-center opacity-20">
+            <div
+              className="w-72 h-72 rounded-full border-2 border-blue-300"
+              style={{
+                background: "radial-gradient(circle at 35% 40%, rgba(100,160,255,0.3) 0%, transparent 60%)",
+                boxShadow: "inset 0 0 60px rgba(100,160,255,0.2)",
+              }}
+            />
+          </div>
+          <div className="absolute inset-0 flex items-center justify-center opacity-10">
+            {[...Array(6)].map((_, i) => (
+              <div
+                key={i}
+                className="absolute rounded-full border border-blue-200"
+                style={{ width: `${(i + 1) * 80}px`, height: `${(i + 1) * 80}px` }}
+              />
+            ))}
+          </div>
+          <div className="relative z-10 text-blue-200 opacity-30">
+            <svg viewBox="0 0 200 160" className="w-64 h-48" fill="currentColor">
+              <ellipse cx="100" cy="155" rx="90" ry="10" opacity="0.3" />
+              <circle cx="70" cy="60" r="18" />
+              <path d="M50 90 Q70 80 90 90 L95 140 H45 Z" />
+              <circle cx="130" cy="55" r="20" />
+              <path d="M108 88 Q130 76 152 88 L158 140 H102 Z" />
             </svg>
-            <h1 className="text-2xl font-bold">Trustee Hub</h1>
           </div>
         </div>
       </div>
 
-      {/* Right side with content */}
-      <div className="p-8 flex flex-col justify-center md:w-3/5 bg-white">
-        <div className="max-w-xl mx-auto w-full">
-          {/* Stepper */}
-          <div className="flex items-center justify-center mb-8">
+      {/* Right panel */}
+      <div className="flex-1 bg-white flex items-center justify-center p-8 md:p-12">
+        <div className="w-full max-w-lg">
+          {/* Progress bar */}
+          <div className="flex items-center gap-2 mb-10">
             {steps.map((_, i) => (
-              <div key={i} className="flex items-center">
-                <div className={`h-2 w-12 rounded-full ${i + 1 <= step ? "bg-blue-900" : "bg-gray-200"}`}></div>
-                {i < steps.length - 1 && <div className="w-2"></div>}
-              </div>
+              <div
+                key={i}
+                className="h-1.5 flex-1 rounded-full transition-all duration-300"
+                style={{ background: i + 1 <= step ? "#0a2642" : "#e5e7eb" }}
+              />
             ))}
           </div>
 
-          <h2 className="text-2xl font-bold mb-6">Onboarding Instructions</h2>
-          <ul className="space-y-6 mb-8">
+          <h2 className="text-2xl font-bold text-gray-900 mb-8">Onboarding Instructions</h2>
+
+          <ul className="space-y-6 mb-12">
             {steps[step - 1].map((text, idx) => (
               <li key={idx} className="flex items-start gap-3">
-                <span className="mt-1">
-                  <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-6 h-6 text-green-600">
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M4.5 12.75l6 6 9-13.5" />
-                  </svg>
-                </span>
-                <span className="text-gray-700 text-lg">{text}</span>
+                <CheckCircle2 className="w-5 h-5 text-green-500 mt-0.5 flex-shrink-0" />
+                <span className="text-gray-600 text-sm leading-relaxed">{text}</span>
               </li>
             ))}
           </ul>
 
-          <div className="flex justify-between gap-4">
-            <Button variant="outline" onClick={handlePrev} className="w-32">
-              {step === 1 ? "Back" : "Previous"}
-            </Button>
-            <Button onClick={handleNext} className="w-32 bg-blue-900 hover:bg-blue-800">
-              {step === steps.length ? "Next" : "Next"}
+          <div className="flex justify-end">
+            <Button
+              onClick={handleNext}
+              className="bg-[#0a2642] hover:bg-[#0a2642]/90 text-white px-10 py-2.5 rounded-md font-medium"
+            >
+              {step === steps.length ? "Continue" : "Next"}
             </Button>
           </div>
         </div>
@@ -100,8 +130,12 @@ function TrusteeInstructionsContent() {
 
 export default function TrusteeInstructions() {
   return (
-    <Suspense fallback={<div>Loading...</div>}>
+    <Suspense fallback={
+      <div className="flex min-h-screen items-center justify-center">
+        <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-[#0a2642]" />
+      </div>
+    }>
       <TrusteeInstructionsContent />
     </Suspense>
   )
-} 
+}

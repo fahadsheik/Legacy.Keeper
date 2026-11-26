@@ -1,12 +1,11 @@
-// app/registration/route.ts
 import { NextRequest, NextResponse } from "next/server";
 import Razorpay from "razorpay";
 import crypto from "crypto";
-import { createServerClient } from "@/lib/supabase/server";
-import { cookies } from "next/headers";
+import { getPocketBase } from "@/lib/pocketbase/client";
+import { getUserFromCookie } from "@/lib/pocketbase/auth";
 
 const razorpay = new Razorpay({
-  key_id: process.env.RAZORPAY_KEY_ID!,
+  key_id: process.env.RAZORPAY_KEY_ID || process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID!,
   key_secret: process.env.RAZORPAY_KEY_SECRET!,
 });
 
@@ -19,6 +18,15 @@ interface OrderRequestBody {
 export async function POST(req: NextRequest) {
   const start = process.hrtime(); // Start timing
   try {
+    // Check if Razorpay is configured
+    if (!razorpay.key_id || !razorpay.key_secret) {
+      console.error('[RAZORPAY_ERROR] Razorpay credentials not configured');
+      return NextResponse.json(
+        { error: "Payment system not configured. Please contact support." },
+        { status: 500 },
+      );
+    }
+
     const body: OrderRequestBody = await req.json();
 
     //  Validate inputs
@@ -26,12 +34,10 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Plan is required" }, { status: 400 });
     }
 
-    if (!body.price || typeof body.price !== "number" || body.price <= 0) {
-      return NextResponse.json(
-        { error: "Valid price is required" },
-        { status: 400 },
-      );
-    }
+    // Enforce ₹1000/year pricing — ignore client-supplied price
+    const PLAN_PRICE_INR = 1000;
+    body.price = PLAN_PRICE_INR;
+    body.currency = "INR";
 
     if (!body.currency || typeof body.currency !== "string") {
       return NextResponse.json(
@@ -50,7 +56,19 @@ export async function POST(req: NextRequest) {
       },
     };
 
+    console.log('[RAZORPAY] Creating order with options:', {
+      amount: options.amount,
+      currency: options.currency,
+      receipt: options.receipt,
+    });
+
     const order = await razorpay.orders.create(options);
+
+    console.log('[RAZORPAY] Order created successfully:', {
+      orderId: order.id,
+      amount: order.amount,
+      status: order.status,
+    });
 
     // Performance log
     const [sec, nano] = process.hrtime(start);
@@ -76,10 +94,18 @@ export async function POST(req: NextRequest) {
     const ms = (sec * 1e3 + nano / 1e6).toFixed(2);
     console.error(
       `[RAZORPAY_ERROR] [Performance] /registration/route.ts: failed after ${ms}ms`,
-      error?.stack || error,
     );
+    console.error('[RAZORPAY_ERROR] Error details:', {
+      message: error?.message,
+      statusCode: error?.statusCode,
+      error: error?.error,
+      stack: error?.stack,
+    });
     return NextResponse.json(
-      { error: "Failed to create Razorpay order" },
+      { 
+        error: "Failed to create Razorpay order",
+        details: process.env.NODE_ENV === "development" ? error?.message : undefined,
+      },
       { status: 500 },
     );
   }
@@ -91,20 +117,45 @@ export async function PATCH(req: NextRequest) {
   try {
     const { order_id, payment_id, signature, plan } = await req.json();
 
+    console.log('[PAYMENT_VERIFY] Received verification request:', {
+      order_id,
+      payment_id,
+      signature: signature?.substring(0, 20) + '...',
+      plan,
+    });
+
     if (!order_id || !payment_id || !signature) {
+      console.error('[PAYMENT_VERIFY] Missing required fields');
       return NextResponse.json(
-        { error: "Missing payment verification fields" },
+        { success: false, error: "Missing payment verification fields" },
         { status: 400 },
       );
     }
 
+    // Check if key secret is available
+    const keySecret = process.env.RAZORPAY_KEY_SECRET;
+    if (!keySecret) {
+      console.error('[PAYMENT_VERIFY] RAZORPAY_KEY_SECRET not found in environment');
+      return NextResponse.json(
+        { success: false, error: "Payment system configuration error" },
+        { status: 500 },
+      );
+    }
+
     // Verify signature
+    const signaturePayload = order_id + "|" + payment_id;
+    console.log('[PAYMENT_VERIFY] Signature payload:', signaturePayload);
+    
     const generated_signature = crypto
-      .createHmac("sha256", process.env.RAZORPAY_KEY_SECRET!)
-      .update(order_id + "|" + payment_id)
+      .createHmac("sha256", keySecret)
+      .update(signaturePayload)
       .digest("hex");
 
+    console.log('[PAYMENT_VERIFY] Generated signature:', generated_signature.substring(0, 20) + '...');
+    console.log('[PAYMENT_VERIFY] Received signature:', signature.substring(0, 20) + '...');
+
     const isValid = generated_signature === signature;
+    console.log('[PAYMENT_VERIFY] Signature valid:', isValid);
 
     const [sec, nano] = process.hrtime(start);
     const ms = (sec * 1e3 + nano / 1e6).toFixed(2);
@@ -115,6 +166,7 @@ export async function PATCH(req: NextRequest) {
     }
 
     if (!isValid) {
+      console.error('[PAYMENT_VERIFY] Signature verification failed');
       return NextResponse.json(
         { success: false, error: "Invalid payment signature" },
         { status: 400 },
@@ -122,80 +174,98 @@ export async function PATCH(req: NextRequest) {
     }
 
     // Get current user
-    const cookieStore = cookies();
-    const supabase = createServerClient();
-    const {
-      data: { user },
-      error: authError,
-    } = await supabase.auth.getUser();
+    console.log('[PAYMENT_VERIFY] Getting user from cookie...');
+    const user = await getUserFromCookie();
+    const pb = getPocketBase();
 
-    if (authError || !user) {
+    if (!user) {
+      console.error('[PAYMENT_VERIFY] User not authenticated');
       return NextResponse.json(
-        { error: "User not authenticated" },
+        { success: false, error: "User not authenticated" },
         { status: 401 },
       );
     }
 
-    // Calculate subscription dates based on plan
+    console.log('[PAYMENT_VERIFY] User authenticated:', { userId: user.id, email: user.email });
+
+    // Calculate subscription dates — always 1 year (₹1000/year plan)
     const startDate = new Date();
     const endDate = new Date();
+    endDate.setFullYear(startDate.getFullYear() + 1);
 
-    // Set end date based on plan (you can customize this logic)
-    if (plan.toLowerCase().includes("monthly")) {
-      endDate.setMonth(startDate.getMonth() + 1);
-    } else if (
-      plan.toLowerCase().includes("yearly") ||
-      plan.toLowerCase().includes("annual")
-    ) {
-      endDate.setFullYear(startDate.getFullYear() + 1);
-    } else {
-      // Default to 1 year for other plans
-      endDate.setFullYear(startDate.getFullYear() + 1);
-    }
-
+    console.log('[PAYMENT_VERIFY] Creating subscription record...');
     // Insert subscription record
-    const { error: insertError } = await supabase.from("subscriptions").insert({
-      user_email: user.email,
-      plan_type: plan,
-      start_date: startDate.toISOString(),
-      end_date: endDate.toISOString(),
-      status: "active",
-      payment_id: payment_id,
-      auto_renewal: false, // Default to false, can be updated later
-    });
-
-    if (insertError) {
-      console.error("Error inserting subscription:", insertError);
+    try {
+      const subscription = await pb.collection("subscriptions").create({
+        user_email: user.email,
+        plan_type: "paid",
+        start_date: startDate.toISOString(),
+        end_date: endDate.toISOString(),
+        status: "active",
+        payment_id: payment_id,
+        amount: 1000,
+        currency: "INR",
+        auto_renewal: false,
+      });
+      console.log('[PAYMENT_VERIFY] Subscription created:', subscription.id);
+    } catch (insertError: any) {
+      console.error("[PAYMENT_VERIFY] Error inserting subscription:", {
+        message: insertError?.message,
+        data: insertError?.data,
+        status: insertError?.status,
+        response: insertError?.response,
+      });
+      
+      // Check if it's a "collection not found" error
+      if (insertError?.status === 404 || insertError?.message?.includes('not found')) {
+        console.error('[PAYMENT_VERIFY] ❌ Subscriptions collection does not exist!');
+        console.error('[PAYMENT_VERIFY] Run: node scripts/setup-subscriptions-collection.js');
+        return NextResponse.json(
+          { success: false, error: "Database not configured. Please contact support." },
+          { status: 500 },
+        );
+      }
+      
       return NextResponse.json(
-        { error: "Failed to record subscription" },
+        { success: false, error: "Failed to record subscription" },
         { status: 500 },
       );
     }
 
-    // Update user's subscription_status
-    const { error: userUpdateError } = await supabase
-      .from("users")
-      .update({ subscription_status: plan })
-      .eq("id", user.id);
-
-    if (userUpdateError) {
-      console.error(
-        "Error updating user subscription_status:",
-        userUpdateError,
-      );
-      // Do not fail the request, just log the error
+    // Update user: mark as paid, clear trial fields, set renewal date
+    console.log('[PAYMENT_VERIFY] Updating user record...');
+    try {
+      await pb.collection("users").update(user.id, {
+        plan_type: "paid",
+        subscription_status: "active",
+        renewal_date: endDate.toISOString(),
+        trial_expiry: null,
+      });
+      console.log('[PAYMENT_VERIFY] User updated successfully');
+    } catch (userUpdateError: any) {
+      console.error("[PAYMENT_VERIFY] Error updating user:", {
+        message: userUpdateError?.message,
+        data: userUpdateError?.data,
+        status: userUpdateError?.status,
+      });
+      // Don't fail the request if user update fails - subscription is already created
     }
 
+    console.log('[PAYMENT_VERIFY] ✅ Payment verification completed successfully');
     return NextResponse.json({ success: true }, { status: 200 });
   } catch (error: any) {
     const [sec, nano] = process.hrtime(start);
     const ms = (sec * 1e3 + nano / 1e6).toFixed(2);
     console.error(
-      `[PAYMENT_VERIFY_ERROR] [Performance] /registration/route.ts: failed after ${ms}ms`,
-      error?.stack || error,
+      `[PAYMENT_VERIFY_ERROR] Failed after ${ms}ms`,
     );
+    console.error('[PAYMENT_VERIFY_ERROR] Error details:', {
+      message: error?.message,
+      stack: error?.stack,
+      name: error?.name,
+    });
     return NextResponse.json(
-      { error: "Failed to verify payment" },
+      { success: false, error: "Failed to verify payment" },
       { status: 500 },
     );
   }

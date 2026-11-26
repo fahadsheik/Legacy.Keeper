@@ -2,15 +2,20 @@
 
 import type React from "react"
 
-import { useState } from "react"
+import { useState, useEffect } from "react"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { addTrustee } from "@/app/actions/trustees"
+import { getUserContacts } from "@/app/actions/contacts"
+import type { Contact } from "@/app/actions/contacts"
 import { useToast } from "@/components/ui/use-toast"
-import { createClient } from "@/lib/supabase/client"
+import { getPocketBase } from "@/lib/pocketbase/client"
+import { getUser } from "@/lib/pocketbase/auth"
+import { ContactAutocomplete } from "@/components/ui/contact-autocomplete"
+import { ResponsiveForm } from "@/components/forms/responsive-form"
 
 interface Trustee {
   id: string
@@ -41,7 +46,16 @@ export function AddTrusteeModal({ isOpen, onClose, onAddTrustee }: AddTrusteeMod
   const [governmentId, setGovernmentId] = useState<File | null>(null)
   const [approvalType, setApprovalType] = useState("Group Request")
   const [isSubmitting, setIsSubmitting] = useState(false)
+  const [contacts, setContacts] = useState<Contact[]>([])
   const { toast } = useToast()
+
+  useEffect(() => {
+    if (isOpen) {
+      getUserContacts().then((res) => {
+        if (res.success) setContacts(res.contacts)
+      })
+    }
+  }, [isOpen])
 
   const handleSubmit = async () => {
     if (!name || !email || !relationship || !phone || !approvalType) {
@@ -55,17 +69,9 @@ export function AddTrusteeModal({ isOpen, onClose, onAddTrustee }: AddTrusteeMod
 
     // Prevent user from adding themselves as a trustee
     try {
-      const supabase = createClient();
-      const { data: userData, error: userError } = await supabase.auth.getUser();
-      if (userError) {
-        toast({
-          title: "Error",
-          description: "Could not verify current user.",
-          variant: "destructive",
-        });
-        return;
-      }
-      if (userData?.user?.email && userData.user.email.trim().toLowerCase() === email.trim().toLowerCase()) {
+      const pb = getPocketBase();
+      const model = pb.authStore.model as any;
+      if (model?.email && model.email.trim().toLowerCase() === email.trim().toLowerCase()) {
         toast({
           title: "Invalid Trustee",
           description: "You cannot add yourself as a trustee.",
@@ -111,7 +117,7 @@ export function AddTrusteeModal({ isOpen, onClose, onAddTrustee }: AddTrusteeMod
         description: "Trustee added successfully.",
       })
 
-      onAddTrustee(result.data)
+      onAddTrustee(result.data as any)
       onClose()
 
       // Reset form
@@ -148,28 +154,31 @@ export function AddTrusteeModal({ isOpen, onClose, onAddTrustee }: AddTrusteeMod
 
   return (
     <Dialog open={isOpen} onOpenChange={onClose}>
-      <DialogContent className="sm:max-w-[500px]">
+      <DialogContent className="w-full h-full sm:h-auto sm:max-w-[500px] max-h-[100vh] sm:max-h-[90vh] overflow-y-auto p-4 sm:p-6">
         <DialogHeader>
           <DialogTitle>Add Trustee</DialogTitle>
         </DialogHeader>
         <div className="grid gap-4 py-4">
-          <div className="grid grid-cols-2 gap-4">
+          <ResponsiveForm layout="double">
             <div className="space-y-2">
               <Label htmlFor="name">Trustee Name</Label>
-              <Input id="name" value={name} onChange={(e) => setName(e.target.value)} placeholder="Enter name" />
+              <Input id="name" value={name} onChange={(e) => setName(e.target.value)} placeholder="Enter name" className="h-11" />
             </div>
             <div className="space-y-2">
               <Label htmlFor="email">Email Id</Label>
-              <Input
+              <ContactAutocomplete
                 id="email"
-                type="email"
+                contacts={contacts}
                 value={email}
-                onChange={(e) => setEmail(e.target.value)}
+                onChange={setEmail}
+                onSelectContact={(c) => { if (c.name) setName(c.name) }}
                 placeholder="Enter email"
+                cacheKey="trustee"
+                className="h-11"
               />
             </div>
-          </div>
-          <div className="grid grid-cols-2 gap-4">
+          </ResponsiveForm>
+          <ResponsiveForm layout="double">
             <div className="space-y-2">
               <Label htmlFor="relationship">Relationship</Label>
               <Input
@@ -177,6 +186,7 @@ export function AddTrusteeModal({ isOpen, onClose, onAddTrustee }: AddTrusteeMod
                 value={relationship}
                 onChange={(e) => setRelationship(e.target.value)}
                 placeholder="Enter relationship"
+                className="h-11"
               />
             </div>
             <div className="space-y-2">
@@ -186,10 +196,11 @@ export function AddTrusteeModal({ isOpen, onClose, onAddTrustee }: AddTrusteeMod
                 value={phone}
                 onChange={(e) => setPhone(e.target.value)}
                 placeholder="Enter phone number"
+                className="h-11"
               />
             </div>
-          </div>
-          <div className="grid grid-cols-2 gap-4">
+          </ResponsiveForm>
+          <ResponsiveForm layout="double">
             <div className="space-y-2">
               <Label>Profile Photo</Label>
               <div className="flex items-center justify-center rounded-md border border-dashed p-4">
@@ -259,7 +270,7 @@ export function AddTrusteeModal({ isOpen, onClose, onAddTrustee }: AddTrusteeMod
                 </div>
               </div>
             </div>
-          </div>
+          </ResponsiveForm>
           <div className="space-y-2">
             <Label>Approval Type*</Label>
             <div className="text-xs text-gray-500">
@@ -287,11 +298,11 @@ export function AddTrusteeModal({ isOpen, onClose, onAddTrustee }: AddTrusteeMod
             </RadioGroup>
           </div>
         </div>
-        <DialogFooter>
-          <Button variant="outline" onClick={onClose}>
+        <DialogFooter className="flex-col sm:flex-row gap-2">
+          <Button variant="outline" onClick={onClose} className="w-full sm:w-auto h-11">
             Cancel
           </Button>
-          <Button onClick={handleSubmit} disabled={isSubmitting}>
+          <Button onClick={handleSubmit} disabled={isSubmitting} className="w-full sm:w-auto h-11">
             {isSubmitting ? "Submitting..." : "Submit"}
           </Button>
         </DialogFooter>

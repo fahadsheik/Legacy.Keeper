@@ -14,6 +14,7 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { registerUser } from "@/app/actions/auth"
 import { useFormState } from "react-dom"
+import { getMaxDobFor18, today } from "@/lib/utils/age-validation"
 
 const initialState = { error: null }
 
@@ -123,7 +124,7 @@ export function RegistrationFormSimple() {
               type="date"
               className="pl-10"
               required
-              max={new Date().toISOString().split("T")[0]}
+              max={getMaxDobFor18()}
               min="1900-01-01"
             />
           </div>

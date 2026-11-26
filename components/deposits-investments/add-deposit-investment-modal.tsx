@@ -2,23 +2,23 @@
 
 import type React from "react"
 
-import { useState } from "react"
+import { useState, useEffect } from "react"
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { Calendar } from "@/components/ui/calendar"
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
-import { CalendarIcon } from "lucide-react"
-import { format } from "date-fns"
-import { cn } from "@/lib/utils"
 import { FileUpload } from "@/components/file-upload"
 import { addDepositInvestment } from "@/app/actions/deposits-investments"
+import { getUserContacts } from "@/app/actions/contacts"
+import type { Contact } from "@/app/actions/contacts"
 import { useToast } from "@/components/ui/use-toast"
+import { useSuccessModal } from "@/components/providers/success-modal-provider"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
-import { createClient } from "@/lib/supabase/client"
+import { getPocketBase } from "@/lib/pocketbase/client"
+import { isFutureDate } from "@/lib/utils/age-validation"
+import { ContactAutocomplete } from "@/components/ui/contact-autocomplete"
 
 interface AddDepositInvestmentModalProps {
   isOpen: boolean
@@ -32,10 +32,20 @@ export function AddDepositInvestmentModal({ isOpen, onClose, onSuccess }: AddDep
   const [investmentType, setInvestmentType] = useState<string>("")
   const [description, setDescription] = useState("")
   const [paidTo, setPaidTo] = useState("")
-  const [date, setDate] = useState<Date | undefined>(new Date())
+  const [date, setDate] = useState<string>(new Date().toISOString().split('T')[0])
   const [attachment, setAttachment] = useState<File | null>(null)
   const [isSubmitting, setIsSubmitting] = useState(false)
+  const [contacts, setContacts] = useState<Contact[]>([])
   const { toast } = useToast()
+  const { showSuccess } = useSuccessModal()
+
+  useEffect(() => {
+    if (isOpen) {
+      getUserContacts().then((res) => {
+        if (res.success) setContacts(res.contacts)
+      })
+    }
+  }, [isOpen])
 
   const resetForm = () => {
     setName("")
@@ -43,7 +53,7 @@ export function AddDepositInvestmentModal({ isOpen, onClose, onSuccess }: AddDep
     setInvestmentType("")
     setDescription("")
     setPaidTo("")
-    setDate(new Date())
+    setDate(new Date().toISOString().split('T')[0])
     setAttachment(null)
   }
 
@@ -63,7 +73,7 @@ export function AddDepositInvestmentModal({ isOpen, onClose, onSuccess }: AddDep
       formData.append("investmentType", investmentType)
       formData.append("description", description)
       formData.append("paidTo", paidTo)
-      formData.append("date", date ? date.toISOString() : new Date().toISOString())
+      formData.append("date", date)
       if (attachment) {
         formData.append("attachment", attachment)
       }
@@ -71,13 +81,10 @@ export function AddDepositInvestmentModal({ isOpen, onClose, onSuccess }: AddDep
       const result = await addDepositInvestment(formData)
 
       if (result.success) {
-        toast({
-          title: "Success",
-          description: "Deposit/Investment added successfully",
-        })
         resetForm()
-        onSuccess()
         onClose()
+        showSuccess("Investment Added Successfully")
+        onSuccess()
       } else {
         toast({
           title: "Error",
@@ -144,27 +151,27 @@ export function AddDepositInvestmentModal({ isOpen, onClose, onSuccess }: AddDep
             </div>
             <div className="space-y-2">
               <Label htmlFor="paidTo">Paid to</Label>
-              <Input id="paidTo" value={paidTo} onChange={(e) => setPaidTo(e.target.value)} />
+              <ContactAutocomplete
+                id="paidTo"
+                contacts={contacts}
+                value={paidTo}
+                onChange={setPaidTo}
+                placeholder="Enter name or email"
+                cacheKey="paid_to"
+              />
             </div>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="space-y-2">
-              <Label>Investment Date</Label>
-              <Popover>
-                <PopoverTrigger asChild>
-                  <Button
-                    variant="outline"
-                    className={cn("w-full justify-start text-left font-normal", !date && "text-muted-foreground")}
-                  >
-                    <CalendarIcon className="mr-2 h-4 w-4" />
-                    {date ? format(date, "PPP") : <span>Pick a date</span>}
-                  </Button>
-                </PopoverTrigger>
-                <PopoverContent className="w-auto p-0">
-                  <Calendar mode="single" selected={date} onSelect={setDate} initialFocus />
-                </PopoverContent>
-              </Popover>
+              <Label htmlFor="date">Investment Date</Label>
+              <Input
+                id="date"
+                type="date"
+                value={date}
+                onChange={(e) => setDate(e.target.value)}
+                max={new Date().toISOString().split('T')[0]}
+              />
             </div>
           </div>
 

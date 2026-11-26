@@ -40,7 +40,7 @@ export function InsuranceTabs({ activeTab = "All" }: { activeTab?: string }) {
               key={type.id}
               href={`${pathname}?${createQueryString(type.id)}`}
               className={cn(
-                "flex flex-col items-center justify-center p-4 min-w-[100px] border rounded-md transition-colors",
+                "flex flex-col items-center justify-center p-4 min-w-[100px] min-h-[88px] border rounded-md transition-colors",
                 isActive ? "bg-blue-50 border-blue-200" : "bg-white hover:bg-gray-50",
               )}
             >

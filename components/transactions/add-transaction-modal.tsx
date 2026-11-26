@@ -3,30 +3,27 @@
 import type React from "react"
 
 import { useState } from "react"
-import { X, Calendar, Upload } from "lucide-react"
+import { X, Upload, FileText } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
-import { Calendar as CalendarComponent } from "@/components/ui/calendar"
-import { cn } from "@/lib/utils"
-import { format } from "date-fns"
-import { createClient } from "@/lib/supabase/client"
-import type { Tables } from "@/lib/supabase/database.types"
-import { ensureBucketExists } from "@/lib/supabase/ensure-bucket"
-import { uploadFile } from "@/app/actions/upload"
+import { getPocketBase } from "@/lib/pocketbase/client"
+import { getUser } from "@/lib/pocketbase/auth"
+import type { Tables } from "@/lib/pocketbase/types"
 import { toast } from "@/components/ui/use-toast"
+import { isFutureDate } from "@/lib/utils/age-validation"
 
 interface AddTransactionModalProps {
   isOpen: boolean
   onClose: () => void
-  onSave: (transaction: Partial<Tables<"transactions">>) => void
+  onSave: (transaction: Partial<Tables<"transactions">>, file?: File | null) => void
 }
 
 export function AddTransactionModal({ isOpen, onClose, onSave }: AddTransactionModalProps) {
+  const today = new Date().toISOString().split('T')[0]
   const [transaction, setTransaction] = useState<Partial<Tables<"transactions">>>({
     name: "",
     amount: 0,
@@ -35,10 +32,24 @@ export function AddTransactionModal({ isOpen, onClose, onSave }: AddTransactionM
     date: new Date().toISOString(),
     description: "",
   })
-  const [date, setDate] = useState<Date>(new Date())
+  const [date, setDate] = useState<string>(today)
   const [fileName, setFileName] = useState("")
   const [selectedFile, setSelectedFile] = useState<File | null>(null)
   const [uploading, setUploading] = useState(false)
+
+  const resetForm = () => {
+    setTransaction({
+      name: "",
+      amount: 0,
+      transaction_type: "Paid",
+      payment_mode: "Phone Pay",
+      date: new Date().toISOString(),
+      description: "",
+    })
+    setDate(today)
+    setFileName("")
+    setSelectedFile(null)
+  }
 
   const handleInputChange = (field: keyof Tables<"transactions">, value: any) => {
     setTransaction((prev) => ({
@@ -47,76 +58,30 @@ export function AddTransactionModal({ isOpen, onClose, onSave }: AddTransactionM
     }))
   }
 
-  const handleDateSelect = (selectedDate: Date | undefined) => {
-    if (selectedDate) {
-      setDate(selectedDate)
-      handleInputChange("date", selectedDate.toISOString())
-    }
+  const handleDateChange = (dateString: string) => {
+    setDate(dateString)
+    const isoDate = new Date(dateString + 'T00:00:00').toISOString()
+    handleInputChange("date", isoDate)
   }
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files.length > 0) {
       const file = e.target.files[0]
+      if (file.size > 10 * 1024 * 1024) {
+        toast({ title: "File too large", description: "Maximum file size is 10 MB.", variant: "destructive" })
+        e.target.value = ""
+        return
+      }
       setFileName(file.name)
       setSelectedFile(file)
     }
   }
 
-  const handleFileUpload = async (file: File): Promise<string | null> => {
-    try {
-      setUploading(true)
-      const supabase = createClient()
-
-      // Get the current user
-      const {
-        data: { user },
-      } = await supabase.auth.getUser()
-      if (!user) return null
-
-      // Ensure the bucket exists
-      const bucketExists = await ensureBucketExists("user_documents")
-      if (!bucketExists) {
-        throw new Error("Could not access or create storage bucket")
-      }
-
-      // Generate file path
-      const fileExt = file.name.split(".").pop()
-      const fileName = `${user.id}_${Math.random().toString(36).substring(2)}.${fileExt}`
-      const filePath = `transaction_receipts/${fileName}`
-
-      // Convert file to ArrayBuffer for server upload
-      const arrayBuffer = await file.arrayBuffer()
-
-      // Use server action to upload file
-      const result = await uploadFile("user_documents", filePath, arrayBuffer, file.type)
-
-      if (!result.success || !result.url) {
-        throw new Error(result.error || "Failed to upload file")
-      }
-
-      return result.url
-    } catch (error: any) {
-      console.error("Error uploading file:", error)
-      toast({
-        title: "Upload failed",
-        description: error.message || "An error occurred during file upload",
-        variant: "destructive",
-      })
-      return null
-    } finally {
-      setUploading(false)
-    }
-  }
-
   const handleSubmit = async () => {
     try {
-      if (selectedFile) {
-        const fileUrl = await handleFileUpload(selectedFile)
-        if (fileUrl) {
-          transaction.attachment_url = fileUrl
-        }
-      }
-      onSave(transaction)
+      // Pass the file directly to the parent — it will upload as part of the PocketBase create call
+      await onSave(transaction, selectedFile)
+      resetForm()
     } catch (error: any) {
       console.error("Error submitting transaction:", error)
       toast({
@@ -156,8 +121,8 @@ export function AddTransactionModal({ isOpen, onClose, onSave }: AddTransactionM
               <Input
                 id="amount"
                 type="number"
-                value={transaction.amount}
-                onChange={(e) => handleInputChange("amount", parseFloat(e.target.value))}
+                value={transaction.amount ?? ""}
+                onChange={(e) => handleInputChange("amount", e.target.value === "" ? "" : parseFloat(e.target.value))}
                 placeholder="0.00"
               />
             </div>
@@ -204,6 +169,17 @@ export function AddTransactionModal({ isOpen, onClose, onSave }: AddTransactionM
           </div>
 
           <div className="space-y-2">
+            <Label htmlFor="date">Transaction Date</Label>
+            <Input
+              id="date"
+              type="date"
+              value={date}
+              onChange={(e) => handleDateChange(e.target.value)}
+              max={new Date().toISOString().split('T')[0]}
+            />
+          </div>
+
+          <div className="space-y-2">
             <Label htmlFor="description">Description</Label>
             <Textarea
               id="description"
@@ -214,22 +190,42 @@ export function AddTransactionModal({ isOpen, onClose, onSave }: AddTransactionM
           </div>
 
           <div className="space-y-2">
-            <Label htmlFor="attachment">Attachment</Label>
-            <div className="flex items-center gap-2">
-              <Input
-                id="attachment"
-                type="file"
-                onChange={handleFileChange}
-                accept=".pdf,.jpg,.jpeg,.png"
-                className="flex-1"
-              />
-              {fileName && (
-                <Button variant="outline" size="sm" onClick={() => setSelectedFile(null)}>
+            <Label>Attachment <span className="text-xs text-gray-400 font-normal">(PDF, JPG, PNG — max 10 MB)</span></Label>
+            {selectedFile ? (
+              <div className="flex items-center justify-between rounded-md border border-gray-200 bg-gray-50 px-3 py-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <FileText className="h-4 w-4 text-red-500 shrink-0" />
+                  <span className="text-sm text-gray-700 truncate">{fileName}</span>
+                  <span className="text-xs text-gray-400 shrink-0">
+                    ({(selectedFile.size / 1024 / 1024).toFixed(2)} MB)
+                  </span>
+                </div>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="shrink-0 text-gray-400 hover:text-red-500"
+                  onClick={() => { setSelectedFile(null); setFileName("") }}
+                >
                   <X className="h-4 w-4" />
                 </Button>
-              )}
-            </div>
-            {fileName && <p className="text-sm text-muted-foreground">{fileName}</p>}
+              </div>
+            ) : (
+              <label
+                htmlFor="attachment"
+                className="flex flex-col items-center justify-center gap-1 rounded-md border-2 border-dashed border-gray-300 p-5 cursor-pointer hover:border-gray-400 transition-colors"
+              >
+                <Upload className="h-6 w-6 text-gray-400" />
+                <span className="text-sm font-medium text-gray-600">Click to browse or drag & drop</span>
+                <span className="text-xs text-gray-400">PDF, JPG, PNG — max 10 MB</span>
+                <input
+                  id="attachment"
+                  type="file"
+                  className="hidden"
+                  onChange={handleFileChange}
+                  accept=".pdf,.jpg,.jpeg,.png"
+                />
+              </label>
+            )}
           </div>
 
           <div className="flex justify-end gap-2">

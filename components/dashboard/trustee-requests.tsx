@@ -2,9 +2,15 @@
 import { useEffect, useState } from "react"
 import { useRole } from "@/components/dashboard/role-context"
 import { Button } from "@/components/ui/button"
+import { Users } from "lucide-react"
 import Image from "next/image"
-import { createClient } from "@/lib/supabase/client"
-import { Dialog } from "@/components/ui/dialog"
+import { getPocketBase } from "@/lib/pocketbase/client"
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
 
 interface Nominee {
   id: string
@@ -16,232 +22,451 @@ interface Nominee {
   status: string
 }
 
-// Add a function to send a request to a nominee (mocked for now)
-async function sendNomineeRequest(nomineeId: string, refreshNominees: () => void) {
-  try {
-    const res = await fetch("/api/send-nominee-request", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ nomineeId }),
-    });
-    if (!res.ok) throw new Error("Failed to send request");
-    refreshNominees();
-  } catch (e) {
-    // Optionally show error
+type Tab = "signup" | "approval"
+
+function NomineeAvatar({ nominee, size = 64 }: { nominee: Nominee; size?: number }) {
+  if (nominee.profile_photo_url) {
+    return (
+      <Image
+        src={nominee.profile_photo_url}
+        alt={nominee.name}
+        width={size}
+        height={size}
+        className="object-cover w-full h-full"
+      />
+    )
   }
+  return (
+    <span className="font-bold text-gray-500" style={{ fontSize: size * 0.4 }}>
+      {nominee.name?.charAt(0).toUpperCase() || "?"}
+    </span>
+  )
 }
 
-// Add a function to add a nominee (mocked for now)
-async function addNominee(nomineeId: string) {
-  // TODO: Replace with actual API call
-  // For now, just simulate a delay
-  return new Promise((resolve) => setTimeout(resolve, 500));
+// ── Group Approval ────────────────────────────────────────────────────────────
+function GroupApproval({
+  nominees, currentUserName, onViewDetails, onApprove, onReject, actionLoading,
+}: {
+  nominees: Nominee[]
+  currentUserName: string
+  onViewDetails: (n: Nominee) => void
+  onApprove: () => void
+  onReject: () => void
+  actionLoading: "approve" | "reject" | null
+}) {
+  const allRaised =
+    nominees.length > 0 &&
+    nominees.every(n => n.status === "pending" || n.status === "accepted")
+
+  return (
+    <>
+      <div className="flex gap-4 bg-blue-50 border border-blue-100 rounded-lg p-4 mb-6">
+        <div className="shrink-0">
+          <div className="w-10 h-10 rounded-full bg-blue-100 flex items-center justify-center">
+            <Users className="w-5 h-5 text-blue-600" />
+          </div>
+        </div>
+        <div>
+          <p className="font-semibold text-gray-800 mb-1">Group Request Approval</p>
+          <p className="text-sm text-gray-600 leading-relaxed">
+            This Section outlines the group request approval process: Access to specific user information will only be
+            granted if all individual requests from the Nominees are submitted. Once all the requests are received, the
+            Trustee is required to approve/reject the group request for access to user information
+          </p>
+        </div>
+      </div>
+
+      <h2 className="text-lg font-bold text-gray-900 mb-1">Dear {currentUserName}</h2>
+      <p className="text-sm text-gray-600 mb-6">
+        You got below requests from the nominees of the user for whom you were appointed as trustee. Please go through
+        their details clearly and then take the desired action needed. You can refer to the guidelines related to
+        "Group Request Approval" if needed.
+      </p>
+
+      <div className="flex flex-wrap gap-4 mb-6">
+        {nominees.map(nominee => {
+          const raised = nominee.status === "pending" || nominee.status === "accepted"
+          return (
+            <div
+              key={nominee.id}
+              className={`flex flex-col items-center rounded-lg border overflow-hidden w-44 ${raised ? "bg-green-50" : "bg-white"}`}
+            >
+              <div className={`w-full text-center py-1.5 text-xs font-semibold ${raised ? "bg-green-100 text-green-700" : "bg-red-100 text-red-500"}`}>
+                {raised ? "Request Raised" : "Not Yet Raised"}
+              </div>
+              <div className="mt-4 mb-2 w-16 h-16 rounded-full overflow-hidden bg-gray-200 flex items-center justify-center">
+                <NomineeAvatar nominee={nominee} size={64} />
+              </div>
+              <p className="font-semibold text-sm text-gray-800 text-center px-2">{nominee.name}</p>
+              <p className="text-xs text-gray-500 mb-1">Nominee</p>
+              {raised ? (
+                <button className="text-xs text-blue-600 underline mb-3" onClick={() => onViewDetails(nominee)}>
+                  View Nominee Details
+                </button>
+              ) : (
+                <div className="mb-3" />
+              )}
+            </div>
+          )
+        })}
+      </div>
+
+      <div className="bg-yellow-50 border border-yellow-200 rounded-lg px-4 py-3 mb-6 text-sm text-gray-700">
+        <span className="font-semibold">Note:</span> The "Approve" and "Reject" Buttons will be enabled only if all
+        the nominee requests are received. You can approve/reject after that.
+      </div>
+
+      <div className="flex gap-3">
+        <Button disabled={!allRaised || actionLoading !== null} onClick={onReject}
+          className="bg-red-300 hover:bg-red-400 text-white px-8 disabled:opacity-60">
+          {actionLoading === "reject" ? "Rejecting..." : "Reject"}
+        </Button>
+        <Button disabled={!allRaised || actionLoading !== null} onClick={onApprove}
+          className="bg-green-400 hover:bg-green-500 text-white px-8 disabled:opacity-60">
+          {actionLoading === "approve" ? "Approving..." : "Approve"}
+        </Button>
+      </div>
+    </>
+  )
 }
 
-// Add this function near the top
-async function addNomineeRole(nomineeId: string, refreshNominees: () => void, setAdding: (id: string | null) => void) {
-  setAdding(nomineeId);
-  try {
-    const res = await fetch("/api/add-nominee-role", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ nomineeId }),
-    });
-    if (!res.ok) throw new Error("Failed to add nominee role");
-    refreshNominees();
-  } catch (e) {
-    // Optionally show error
-  } finally {
-    setAdding(null);
-  }
+// ── Individual Approval ───────────────────────────────────────────────────────
+function IndividualApproval({
+  nominees, currentUserName, onViewDetails, onApprove, onReject, actionLoading,
+}: {
+  nominees: Nominee[]
+  currentUserName: string
+  onViewDetails: (n: Nominee) => void
+  onApprove: () => void
+  onReject: () => void
+  actionLoading: "approve" | "reject" | null
+}) {
+  return (
+    <>
+      <div className="flex gap-4 bg-blue-50 border border-blue-100 rounded-lg p-4 mb-6">
+        <div className="shrink-0">
+          <div className="w-10 h-10 rounded-full bg-blue-100 flex items-center justify-center">
+            <svg className="w-5 h-5 text-blue-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
+              <circle cx="12" cy="7" r="4" />
+            </svg>
+          </div>
+        </div>
+        <div>
+          <p className="font-semibold text-gray-800 mb-1">Individual Request Approval</p>
+          <p className="text-sm text-gray-600 leading-relaxed">
+            This Section outlines the Individual request approval process: Access to specific user information can be
+            granted to all the nominee of the user even if only one or some of the nominees requests for access. Once
+            the trustee approves the specific user information will be accessible to all the nominees of the user.
+          </p>
+        </div>
+      </div>
+
+      <h2 className="text-lg font-bold text-gray-900 mb-1">Dear {currentUserName}</h2>
+      <p className="text-sm text-gray-600 mb-6">
+        You got below requests from the nominees of the user for whom you were appointed as trustee. Please go through
+        their details clearly and then take the desired action needed. You can refer to the guidelines related to
+        "Individual Request Approval" if needed.
+      </p>
+
+      <div className="flex flex-wrap gap-4 mb-6">
+        {nominees.map(nominee => (
+          <div key={nominee.id} className="flex flex-col items-center rounded-lg border overflow-hidden w-44 bg-white">
+            <div className="w-full text-center py-1.5 text-xs font-semibold bg-red-100 text-red-500">
+              Not Yet Raised
+            </div>
+            <div className="mt-4 mb-2 w-16 h-16 rounded-full overflow-hidden bg-gray-200 flex items-center justify-center">
+              <NomineeAvatar nominee={nominee} size={64} />
+            </div>
+            <p className="font-semibold text-sm text-gray-800 text-center px-2">{nominee.name}</p>
+            <p className="text-xs text-gray-500 mb-3">Nominee</p>
+          </div>
+        ))}
+      </div>
+
+      <div className="bg-yellow-50 border border-yellow-200 rounded-lg px-4 py-3 mb-6 text-sm text-gray-700">
+        <span className="font-semibold">Note:</span> Once you "Approve" or "Reject" even one of these nominee's
+        request the decision will be applicable for all the other nominees related to the user
+      </div>
+
+      <div className="flex gap-3">
+        <Button disabled={actionLoading !== null} onClick={onReject}
+          className="bg-red-300 hover:bg-red-400 text-white px-8 disabled:opacity-60">
+          {actionLoading === "reject" ? "Rejecting..." : "Reject"}
+        </Button>
+        <Button disabled={actionLoading !== null} onClick={onApprove}
+          className="bg-green-400 hover:bg-green-500 text-white px-8 disabled:opacity-60">
+          {actionLoading === "approve" ? "Approving..." : "Approve"}
+        </Button>
+      </div>
+    </>
+  )
 }
 
+// ── Direct Access (No Request) ────────────────────────────────────────────────
+function DirectAccessApproval({
+  nominees, currentUserName, onGiveAccess, givingAccess,
+}: {
+  nominees: Nominee[]
+  currentUserName: string
+  onGiveAccess: (id: string) => void
+  givingAccess: string | null
+}) {
+  return (
+    <>
+      <h2 className="text-lg font-bold text-gray-900 mb-1">Dear {currentUserName}</h2>
+      <p className="text-sm text-gray-600 mb-6">
+        You got below requests from the nominees of the user for whom you were appointed as trustee. Please go through
+        their details clearly and then take the desired action needed. You can refer to the guidelines related to
+        "Individual Request Approval" if needed.
+      </p>
+
+      <div className="flex flex-wrap gap-4">
+        {nominees.map(nominee => {
+          const raised = nominee.status === "pending" || nominee.status === "accepted"
+          const hasAccess = nominee.status === "added"
+          const isLoading = givingAccess === nominee.id
+
+          return (
+            <div key={nominee.id} className="flex flex-col items-center rounded-lg border overflow-hidden w-44 bg-white">
+              <div className={`w-full text-center py-1.5 text-xs font-semibold ${
+                raised ? "bg-green-100 text-green-700"
+                : hasAccess ? "bg-blue-100 text-blue-700"
+                : "bg-amber-100 text-amber-700"
+              }`}>
+                {raised ? "Request Raised" : hasAccess ? "Access Given" : "User Without Access"}
+              </div>
+              <div className="mt-4 mb-2 w-16 h-16 rounded-full overflow-hidden bg-gray-200 flex items-center justify-center">
+                <NomineeAvatar nominee={nominee} size={64} />
+              </div>
+              <p className="font-semibold text-sm text-gray-800 text-center px-2">{nominee.name}</p>
+              <p className="text-xs text-gray-500 mb-3">Nominee</p>
+              {!hasAccess ? (
+                <button
+                  disabled={isLoading}
+                  onClick={() => onGiveAccess(nominee.id)}
+                  className={`mb-3 w-32 py-1.5 rounded text-sm font-medium transition-colors disabled:opacity-60 ${
+                    raised
+                      ? "bg-[#0a2642] text-white hover:bg-[#0a2642]/90"
+                      : "border border-gray-300 text-gray-700 hover:bg-gray-50"
+                  }`}
+                >
+                  {isLoading ? "Giving..." : "Give Access"}
+                </button>
+              ) : (
+                <div className="mb-3 text-xs text-green-600 font-semibold">Access Given ✓</div>
+              )}
+            </div>
+          )
+        })}
+      </div>
+    </>
+  )
+}
+
+// ── Main Component ────────────────────────────────────────────────────────────
 export default function TrusteeRequests() {
   const { currentRole } = useRole()
+  const [activeTab, setActiveTab] = useState<Tab>("approval")
   const [loading, setLoading] = useState(false)
   const [nominees, setNominees] = useState<Nominee[]>([])
   const [error, setError] = useState<string | null>(null)
-  const [currentUserName, setCurrentUserName] = useState<string | null>(null)
+  const [currentUserName, setCurrentUserName] = useState<string>("Trustee")
   const [approvalType, setApprovalType] = useState<string | null>(null)
   const [selectedNominee, setSelectedNominee] = useState<Nominee | null>(null)
   const [modalOpen, setModalOpen] = useState(false)
-  const [sendingRequest, setSendingRequest] = useState<string | null>(null);
-  const [addingNominee, setAddingNominee] = useState<string | null>(null);
+  const [actionLoading, setActionLoading] = useState<"approve" | "reject" | null>(null)
+  const [givingAccess, setGivingAccess] = useState<string | null>(null)
 
   useEffect(() => {
-    // Fetch current user's name
-    async function fetchCurrentUserName() {
-      const supabase = createClient()
-      const { data: userData } = await supabase.auth.getUser()
-      if (userData?.user?.user_metadata?.name) {
-        setCurrentUserName(userData.user.user_metadata.name)
-      } else if (userData?.user?.email) {
-        setCurrentUserName(userData.user.email)
-      } else {
-        setCurrentUserName("Trustee")
-      }
-    }
-    fetchCurrentUserName()
+    const pb = getPocketBase()
+    const model = pb.authStore.model as any
+    setCurrentUserName(model?.name || model?.email?.split("@")[0] || "Trustee")
   }, [])
 
-  useEffect(() => {
+  const fetchNominees = () => {
     if (!currentRole || currentRole.name !== "trustee" || !currentRole.relatedUser?.email) return
     setLoading(true)
     setError(null)
     fetch(`/api/trustee-nominee-requests?userEmail=${encodeURIComponent(currentRole.relatedUser.email)}`)
       .then(res => res.json())
-      .then(data => {
-        setNominees(data.nominees || [])
-      })
+      .then(data => setNominees(data.nominees || []))
       .catch(() => setError("Failed to load nominee requests"))
       .finally(() => setLoading(false))
+  }
 
-    // Fetch approval_type from trustees table
+  useEffect(() => {
+    if (!currentRole || currentRole.name !== "trustee") return
+    fetchNominees()
+
     async function fetchApprovalType() {
-      const supabase = createClient()
-      // Get current user's email
-      const { data: userData } = await supabase.auth.getUser()
-      const trusteeEmail = userData?.user?.email
+      const pb = getPocketBase()
+      const model = pb.authStore.model as any
+      const trusteeEmail = model?.email
       if (!trusteeEmail || !currentRole?.relatedUser?.email) return
-      // Find the trustee record where email = current user's email and user_id = inviter's id
-      // First, get inviter's user id
-      const { data: inviter } = await supabase.from("users").select("id").eq("email", currentRole.relatedUser.email).single()
-      if (!inviter?.id) return
-      const { data: trustee } = await supabase.from("trustees").select("approval_type").eq("email", trusteeEmail).eq("user_id", inviter.id).single()
-      if (trustee?.approval_type) setApprovalType(trustee.approval_type)
+      try {
+        const inviterResult = await pb.collection("users").getList(1, 1, {
+          filter: `email = "${currentRole.relatedUser.email}"`,
+          fields: "id",
+        })
+        const inviterId = inviterResult.items[0]?.id
+        if (!inviterId) return
+        const trusteeResult = await pb.collection("trustees").getList(1, 1, {
+          filter: `email = "${trusteeEmail}" && user_id = "${inviterId}"`,
+          fields: "approval_type",
+        })
+        if (trusteeResult.items[0]?.approval_type) setApprovalType(trusteeResult.items[0].approval_type)
+      } catch {}
     }
     fetchApprovalType()
   }, [currentRole])
 
-  // Add a function to refresh nominees
-  const refreshNominees = async () => {
-    if (!currentRole || currentRole.name !== "trustee" || !currentRole.relatedUser?.email) return;
-    setLoading(true);
-    setError(null);
-    fetch(`/api/trustee-nominee-requests?userEmail=${encodeURIComponent(currentRole.relatedUser.email)}`)
-      .then(res => res.json())
-      .then(data => {
-        setNominees(data.nominees || []);
-      })
-      .catch(() => setError("Failed to load nominee requests"))
-      .finally(() => setLoading(false));
-  };
-
   if (!currentRole || currentRole.name !== "trustee") return null
-  if (loading) return <div>Loading...</div>
-  if (error) return <div>{error}</div>
 
-  // Approval logic helpers
-  const isGroup = approvalType?.toLowerCase().includes("group");
-  const isIndividual = approvalType?.toLowerCase().includes("individual");
-  const isNoRequest = approvalType?.toLowerCase().includes("no request");
+  const type = (approvalType || "").toLowerCase()
+  const isGroup = type.includes("group")
+  const isIndividual = type.includes("individual")
 
-  // For group: all must be accepted
-  const allAccepted = nominees.length > 0 && nominees.every(n => n.status === "accepted");
+  const handleApprove = async () => {
+    setActionLoading("approve")
+    try {
+      await fetch("/api/send-nominee-request", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "approve", nomineeIds: nominees.map(n => n.id) }),
+      })
+      fetchNominees()
+    } catch {}
+    setActionLoading(null)
+  }
 
-  // For individual: allow add if accepted
-  // For no request: allow add always
+  const handleReject = async () => {
+    setActionLoading("reject")
+    try {
+      await fetch("/api/send-nominee-request", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "reject", nomineeIds: nominees.map(n => n.id) }),
+      })
+      fetchNominees()
+    } catch {}
+    setActionLoading(null)
+  }
+
+  const handleGiveAccess = async (nomineeId: string) => {
+    setGivingAccess(nomineeId)
+    try {
+      await fetch("/api/add-nominee-role", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ nomineeId }),
+      })
+      fetchNominees()
+    } catch {}
+    setGivingAccess(null)
+  }
+
+  const sharedProps = {
+    nominees,
+    currentUserName,
+    onViewDetails: (n: Nominee) => { setSelectedNominee(n); setModalOpen(true) },
+  }
 
   return (
-    <div className="p-6 border rounded-lg bg-white mt-6">
-      <div className="mb-4">
-        <h2 className="text-xl font-bold flex items-center gap-2">
-          <span>{approvalType ? approvalType : "Group Request Approval"}</span>
-        </h2>
-        <div className="bg-blue-50 border border-blue-200 rounded p-3 mt-2 text-sm text-gray-700">
-          This Section outlines the group request approval process: Access to specific user information will only be granted if all individual requests from the Nominees are submitted. Once all the requests are received, the Trustee is required to approve/reject the group request for access to user information
-        </div>
-      </div>
-      <div className="mb-4">
-        <h3 className="text-lg font-semibold">Dear {currentUserName || "Trustee"}</h3>
-        <p className="text-gray-700 text-sm">You got below requests from the nominees of the user for whom you were appointed as trustee. Please go through their details clearly and then take the desired action needed. You can refer to the guidelines related to "Group Request Approval" if needed.</p>
-      </div>
-      <div className="flex flex-wrap gap-4 mb-4">
-        {nominees.map(nominee => (
-          <div key={nominee.id} className={`rounded-lg p-4 flex flex-col items-center w-48 shadow ${nominee.status === "pending" ? "bg-green-50 border-green-200 border" : nominee.status === "accepted" ? "bg-blue-50 border-blue-200 border" : "bg-red-50 border-red-200 border"}`}>
-            <div className="w-20 h-20 rounded-full overflow-hidden bg-gray-200 mb-2 flex items-center justify-center">
-              {nominee.profile_photo_url ? (
-                <Image src={nominee.profile_photo_url} alt={nominee.name} width={80} height={80} className="object-cover w-full h-full" />
-              ) : (
-                <span className="text-3xl font-bold text-gray-600">{nominee.name?.charAt(0).toUpperCase() || '?'}</span>
-              )}
-            </div>
-            <div className="font-bold text-center">{nominee.name}</div>
-            <div className="text-xs font-semibold mt-1">
-              {nominee.status === "pending" && <span className="text-yellow-700">Request Pending</span>}
-              {nominee.status === "accepted" && <span className="text-green-700">Accepted</span>}
-              {nominee.status === "rejected" && <span className="text-red-700">Rejected</span>}
-            </div>
-            <div className="text-xs text-blue-700 underline cursor-pointer mt-2" onClick={() => { setSelectedNominee(nominee); setModalOpen(true); }}>View Nominee Details</div>
-            {/* Request/Action Buttons */}
-            <div className="mt-2 flex flex-col gap-2 w-full">
-              {/* Send Request Button (if not sent and not no-request) */}
-              {!isNoRequest && nominee.status === "none" && (
-                <button
-                  className="w-full bg-blue-600 text-white rounded px-2 py-1 text-xs hover:bg-blue-700 disabled:opacity-50"
-                  disabled={sendingRequest === nominee.id}
-                  onClick={async () => {
-                    setSendingRequest(nominee.id);
-                    await sendNomineeRequest(nominee.id, refreshNominees);
-                    setSendingRequest(null);
-                  }}
-                >
-                  {sendingRequest === nominee.id ? "Sending..." : "Send Request"}
-                </button>
-              )}
-              {/* Add as Nominee Button */}
-              {((isNoRequest) || (isIndividual && nominee.status === "accepted") || (isGroup && allAccepted)) && (
-                <button
-                  className="w-full bg-green-600 text-white rounded px-2 py-1 text-xs hover:bg-green-700 disabled:opacity-50"
-                  disabled={addingNominee === nominee.id || (isGroup && !allAccepted)}
-                  onClick={() => addNomineeRole(nominee.id, refreshNominees, setAddingNominee)}
-                >
-                  {addingNominee === nominee.id ? "Adding..." : "Add as Nominee"}
-                </button>
-              )}
-            </div>
-            {/* If nominee.status === "added", you can show a badge or message instead of the button */}
-            {nominee.status === "added" && (
-              <span className="text-green-600 font-semibold">Nominee Added</span>
+    <div className="bg-white rounded-lg border">
+      {/* Tabs */}
+      <div className="flex border-b">
+        {(["signup", "approval"] as Tab[]).map(tab => (
+          <button
+            key={tab}
+            onClick={() => setActiveTab(tab)}
+            className={`flex items-center gap-2 px-8 py-4 text-sm font-medium transition-colors border-b-2 ${
+              activeTab === tab
+                ? "border-[#0a2642] text-[#0a2642]"
+                : "border-transparent text-gray-500 hover:text-gray-700"
+            }`}
+          >
+            {tab === "signup" ? (
+              <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+                <circle cx="9" cy="7" r="4" />
+                <line x1="19" y1="8" x2="19" y2="14" />
+                <line x1="22" y1="11" x2="16" y2="11" />
+              </svg>
+            ) : (
+              <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <path d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
+              </svg>
             )}
-          </div>
+            {tab === "signup" ? "Sign Up" : "Approval"}
+          </button>
         ))}
       </div>
-      <div className="mb-4 text-yellow-700 bg-yellow-100 p-2 rounded text-xs">
-        <b>Note:</b> The "Approve" and "Reject" Buttons will be enabled only if all the nominee requests are received. You can approve/reject after that.
-      </div>
-      <div className="flex gap-4">
-        <Button disabled={!allAccepted} className="bg-red-600 hover:bg-red-700">Reject</Button>
-        <Button disabled={!allAccepted} className="bg-green-600 hover:bg-green-700">Approve</Button>
+
+      <div className="p-6">
+        {activeTab === "signup" && (
+          <div className="text-center py-12 text-gray-500">
+            <Users className="w-12 h-12 mx-auto mb-3 text-gray-300" />
+            <p className="text-sm">Sign up information will appear here.</p>
+          </div>
+        )}
+
+        {activeTab === "approval" && (
+          <>
+            {loading ? (
+              <div className="flex gap-4">
+                {[1, 2, 3, 4].map(i => (
+                  <div key={i} className="w-44 h-56 rounded-lg bg-gray-100 animate-pulse" />
+                ))}
+              </div>
+            ) : error ? (
+              <p className="text-red-500 text-sm">{error}</p>
+            ) : nominees.length === 0 ? (
+              <p className="text-gray-500 text-sm py-4">No nominees found for this user.</p>
+            ) : isGroup ? (
+              <GroupApproval {...sharedProps} onApprove={handleApprove} onReject={handleReject} actionLoading={actionLoading} />
+            ) : isIndividual ? (
+              <IndividualApproval {...sharedProps} onApprove={handleApprove} onReject={handleReject} actionLoading={actionLoading} />
+            ) : (
+              <DirectAccessApproval {...sharedProps} onGiveAccess={handleGiveAccess} givingAccess={givingAccess} />
+            )}
+          </>
+        )}
       </div>
 
-      {/* Nominee Details Modal */}
-      {selectedNominee && modalOpen && (
-        <Dialog open={modalOpen} onOpenChange={setModalOpen}>
-          <div className="fixed inset-0 flex items-center justify-center z-50 bg-black bg-opacity-30">
-            <div className="bg-white rounded-lg shadow-lg p-6 w-full max-w-md relative">
-              <button className="absolute top-2 right-2 text-gray-500 hover:text-gray-700" onClick={() => setModalOpen(false)}>&times;</button>
-              <h2 className="text-xl font-bold mb-4">Nominee Details</h2>
-              <div className="flex flex-col items-center mb-4">
-                {selectedNominee.profile_photo_url ? (
-                  <Image src={selectedNominee.profile_photo_url} alt={selectedNominee.name} width={80} height={80} className="object-cover w-20 h-20 rounded-full mb-2" />
-                ) : (
-                  <div className="w-20 h-20 rounded-full bg-gray-200 flex items-center justify-center mb-2">
-                    <span className="text-4xl font-bold text-gray-600">{selectedNominee.name?.charAt(0).toUpperCase() || '?'}</span>
-                  </div>
-                )}
-                <div className="font-bold text-lg">{selectedNominee.name}</div>
-                <div className="text-sm text-gray-600">{selectedNominee.email}</div>
+      {/* Nominee details modal */}
+      <Dialog open={modalOpen} onOpenChange={setModalOpen}>
+        <DialogContent className="max-w-sm">
+          <DialogHeader>
+            <DialogTitle>Nominee Details</DialogTitle>
+          </DialogHeader>
+          {selectedNominee && (
+            <div className="flex flex-col items-center gap-3 pt-2">
+              <div className="w-20 h-20 rounded-full overflow-hidden bg-gray-200 flex items-center justify-center">
+                <NomineeAvatar nominee={selectedNominee} size={80} />
               </div>
-              <div className="space-y-2">
-                <div><b>Relationship:</b> {selectedNominee.relationship}</div>
-                <div><b>Phone:</b> {selectedNominee.phone}</div>
-                <div><b>Status:</b> {selectedNominee.status}</div>
+              <div className="text-center">
+                <p className="font-bold text-lg">{selectedNominee.name}</p>
+                <p className="text-sm text-gray-500">{selectedNominee.email}</p>
+              </div>
+              <div className="w-full space-y-2 text-sm">
+                <div className="flex justify-between">
+                  <span className="text-gray-500">Relationship</span>
+                  <span className="font-medium">{selectedNominee.relationship}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-gray-500">Phone</span>
+                  <span className="font-medium">{selectedNominee.phone}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-gray-500">Status</span>
+                  <span className="font-medium capitalize">{selectedNominee.status}</span>
+                </div>
               </div>
             </div>
-          </div>
-        </Dialog>
-      )}
+          )}
+        </DialogContent>
+      </Dialog>
     </div>
   )
-} 
+}

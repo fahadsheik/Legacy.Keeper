@@ -81,10 +81,6 @@ export function CreateMessageModal({ open, onOpenChange, onMessageCreated }: Cre
       const result = await createSpecialMessage(formData)
 
       if (result.success) {
-        toast({
-          title: "Success",
-          description: "Message created successfully",
-        })
         onOpenChange(false)
         if (onMessageCreated) {
           onMessageCreated({

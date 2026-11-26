@@ -1,213 +1,94 @@
 "use server"
 
-import { createServerActionClient } from "@supabase/auth-helpers-nextjs"
-import { cookies } from "next/headers"
-import { v4 as uuidv4 } from "uuid"
 import { revalidatePath } from "next/cache"
+import { getAuthenticatedPocketBase } from "@/lib/pocketbase/client"
+import { getUserFromCookie } from "@/lib/pocketbase/auth"
 
-
-
-// Function to ensure the digital-accounts bucket exists
-async function ensureDigitalAccountsBucket() {
-  const supabase = createServerActionClient({ cookies })
-
-  try {
-    // Check if bucket exists
-    const { data: buckets } = await supabase.storage.listBuckets()
-    const bucketName = "digital-accounts"
-    const bucketExists = buckets?.some((bucket) => bucket.name === bucketName)
-
-    if (!bucketExists) {
-      // Create bucket if it doesn't exist
-      await supabase.storage.createBucket(bucketName, {
-        public: false,
-        fileSizeLimit: 10485760, // 10MB
-      })
-    }
-
-    return bucketName
-  } catch (error) {
-    console.error("Error ensuring digital accounts bucket:", error)
-    throw error
-  }
-}
-
-// Helper function to handle Supabase requests with retry logic
-async function safeSupabaseRequest<T>(requestFn: () => Promise<{ data: any; error: any }>, maxRetries = 3): Promise<{ data: any; error: any }> {
-  let lastError: any = null
-  for (let attempt = 1; attempt <= maxRetries; attempt++) {
-    try {
-      const response = await requestFn()
-      return response
-    } catch (error) {
-      lastError = error
-      if (attempt === maxRetries) {
-        throw error
-      }
-      // Wait before retrying (exponential backoff)
-      await new Promise((resolve) => setTimeout(resolve, Math.pow(2, attempt) * 1000))
-    }
-  }
-  throw lastError
-}
-
-// Get all digital accounts for a user
 export async function getDigitalAccounts(userId: string) {
-  const supabase = createServerActionClient({ cookies })
-
   try {
-    const { data, error } = await safeSupabaseRequest<{ data: any[] | null; error: any }>(async () => {
-      const response = await supabase
-        .from("digital_accounts")
-        .select("*")
-        .eq("user_id", userId)
-        .order("date", { ascending: false })
-      return response
-    })
-
-    if (error) {
-      return { success: false, error: error.message }
-    }
-
-    return { success: true, data: data || [] }
-  } catch (error: any) {
-    console.error("Error fetching digital accounts:", error)
-    return {
-      success: false,
-      error: "An error occurred while fetching accounts. Please try again later.",
-    }
+    const pb = await getAuthenticatedPocketBase()
+    const records = await pb
+      .collection("digital_accounts")
+      .getFullList({ filter: `user_id = "${userId}"`, sort: "-date" })
+    return { success: true, data: records }
+  } catch (e: any) {
+    return { success: false, error: e.message ?? "Failed to fetch digital accounts" }
   }
 }
 
-// Get a single digital account by ID
 export async function getDigitalAccount(id: string) {
-  const supabase = createServerActionClient({ cookies })
-
   try {
-    const { data, error } = await safeSupabaseRequest<{ data: any | null; error: any }>(async () => {
-      const response = await supabase
-        .from("digital_accounts")
-        .select("*")
-        .eq("id", id)
-        .single()
-      return response
-    })
-
-    if (error) {
-      return { success: false, error: error.message }
-    }
-
-    return { success: true, data }
-  } catch (error: any) {
-    console.error("Error fetching digital account:", error)
-    return {
-      success: false,
-      error: "An error occurred while fetching the account. Please try again.",
-    }
+    const pb = await getAuthenticatedPocketBase()
+    const record = await pb.collection("digital_accounts").getOne(id)
+    return { success: true, data: record }
+  } catch (e: any) {
+    return { success: false, error: e.message ?? "Failed to fetch digital account" }
   }
 }
 
-// Add a new digital account
 export async function addDigitalAccount(formData: FormData) {
-  const supabase = createServerActionClient({ cookies })
-
   try {
-    const { data, error } = await safeSupabaseRequest<{ data: any | null; error: any }>(async () => {
-      const response = await supabase
-        .from("digital_accounts")
-        .insert({
-          user_id: formData.get("user_id") as string,
-          platform: formData.get("platform") as string,
-          username: formData.get("username") as string,
-          email: formData.get("email") as string,
-          password: formData.get("password") as string,
-          recovery_email: formData.get("recovery_email") as string,
-          recovery_phone: formData.get("recovery_phone") as string,
-          two_factor_enabled: formData.get("two_factor_enabled") === "true",
-          notes: formData.get("notes") as string,
-          date: new Date().toISOString(),
-        })
-        .select()
-        .single()
-      return response
+    const pb = await getAuthenticatedPocketBase()
+    const user = await getUserFromCookie()
+    if (!user) return { success: false, error: "Not authenticated" }
+
+    const record = await pb.collection("digital_accounts").create({
+      user_id: (formData.get("userId") as string) || user.id,
+      account_name: (formData.get("name") as string) || null,
+      account_id_no: (formData.get("account_id") as string) || null,
+      password_phone: (formData.get("password") as string) || null,
+      login_contact: (formData.get("contact_info") as string) || null,
+      description: (formData.get("description") as string) || null,
+      government_id_url: (formData.get("government_id_url") as string) || null,
+      date: (formData.get("date") as string) || new Date().toISOString(),
+      nominee_access: (formData.get("nominee_access") as string) || "immediate",
+      access_date: (formData.get("access_date") as string) || null,
     })
 
-    if (error) {
-      return { success: false, error: error.message }
-    }
-
-    return { success: true, data }
-  } catch (error: any) {
-    console.error("Error adding digital account:", error)
-    return {
-      success: false,
-      error: "An error occurred while adding the account. Please try again.",
-    }
+    revalidatePath("/dashboard/digital-accounts")
+    return { success: true, data: record }
+  } catch (e: any) {
+    return { success: false, error: e.message ?? "Failed to add digital account" }
   }
 }
 
-// Update an existing digital account
 export async function updateDigitalAccount(formData: FormData) {
-  const supabase = createServerActionClient({ cookies })
-
   try {
-    const { data, error } = await safeSupabaseRequest<{ data: any | null; error: any }>(async () => {
-      const response = await supabase
-        .from("digital_accounts")
-        .update({
-          platform: formData.get("platform") as string,
-          username: formData.get("username") as string,
-          email: formData.get("email") as string,
-          password: formData.get("password") as string,
-          recovery_email: formData.get("recovery_email") as string,
-          recovery_phone: formData.get("recovery_phone") as string,
-          two_factor_enabled: formData.get("two_factor_enabled") === "true",
-          notes: formData.get("notes") as string,
-          updated_at: new Date().toISOString(),
-        })
-        .eq("id", formData.get("id") as string)
-        .select()
-        .single()
-      return response
+    const pb = await getAuthenticatedPocketBase()
+    const user = await getUserFromCookie()
+    if (!user) return { success: false, error: "Not authenticated" }
+
+    const id = formData.get("id") as string
+
+    const record = await pb.collection("digital_accounts").update(id, {
+      account_name: (formData.get("name") as string) || null,
+      account_id_no: (formData.get("account_id") as string) || null,
+      password_phone: (formData.get("password") as string) || null,
+      login_contact: (formData.get("contact_info") as string) || null,
+      description: (formData.get("description") as string) || null,
+      government_id_url: (formData.get("government_id_url") as string) || null,
+      date: (formData.get("date") as string) || undefined,
+      nominee_access: (formData.get("nominee_access") as string) || "immediate",
+      access_date: (formData.get("access_date") as string) || null,
     })
 
-    if (error) {
-      return { success: false, error: error.message }
-    }
-
-    return { success: true, data }
-  } catch (error: any) {
-    console.error("Error updating digital account:", error)
-    return {
-      success: false,
-      error: "An error occurred while updating the account. Please try again.",
-    }
+    revalidatePath("/dashboard/digital-accounts")
+    return { success: true, data: record }
+  } catch (e: any) {
+    return { success: false, error: e.message ?? "Failed to update digital account" }
   }
 }
 
-// Delete a digital account
 export async function deleteDigitalAccount(id: string) {
-  const supabase = createServerActionClient({ cookies })
-
   try {
-    const { error: deleteError } = await safeSupabaseRequest(async () => {
-      const response = await supabase
-        .from("digital_accounts")
-        .delete()
-        .eq("id", id)
-      return response
-    })
+    const pb = await getAuthenticatedPocketBase()
+    const user = await getUserFromCookie()
+    if (!user) return { success: false, error: "Not authenticated" }
 
-    if (deleteError) {
-      return { success: false, error: deleteError.message }
-    }
-
+    await pb.collection("digital_accounts").delete(id)
+    revalidatePath("/dashboard/digital-accounts")
     return { success: true }
-  } catch (error: any) {
-    console.error("Error deleting digital account:", error)
-    return {
-      success: false,
-      error: "An error occurred while deleting the account. Please try again.",
-    }
+  } catch (e: any) {
+    return { success: false, error: e.message ?? "Failed to delete digital account" }
   }
 }

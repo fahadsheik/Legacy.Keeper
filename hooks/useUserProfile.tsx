@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { createClient } from "@/lib/supabase/client";
+import { getPocketBase } from "@/lib/pocketbase/client";
+import { getUser } from "@/lib/pocketbase/auth";
 
 export function useUserProfile() {
   const [profile, setProfile] = useState<{
@@ -13,22 +14,21 @@ export function useUserProfile() {
 
   useEffect(() => {
     const fetchProfile = async () => {
-      const supabase = createClient();
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
+      const user = getUser();
       if (!user) {
         setError("Not authenticated");
         setLoading(false);
         return;
       }
-      const { data, error } = await supabase
-        .from("users")
-        .select("name,email,phone,subscription_status")
-        .eq("id", user.id)
-        .single();
-      if (error) setError(error.message);
-      setProfile(data);
+      try {
+        const pb = getPocketBase();
+        const data = await pb.collection("users").getOne(user.id, {
+          fields: "name,email,phone,subscription_status",
+        });
+        setProfile(data as any);
+      } catch (e: any) {
+        setError(e.message);
+      }
       setLoading(false);
     };
     fetchProfile();

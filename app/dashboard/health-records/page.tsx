@@ -9,6 +9,7 @@ import { EmptyState } from "@/components/health-records/empty-state"
 import { cookies } from "next/headers"
 import { getCurrentRoleFromSession } from "@/app/actions/user-roles"
 import { redirect } from "next/navigation"
+import { TableLoadingSkeleton } from "@/components/ui/loading-states"
 
 export default async function HealthRecordsPage() {
   const cookieStore = await cookies()
@@ -34,9 +35,9 @@ export default async function HealthRecordsPage() {
     <div className="flex flex-col h-full">
       <HealthRecordsHeader recordCount={healthRecords?.length || 0} />
       <div className="flex-1 p-4 md:p-6">
-        <Suspense fallback={<div>Loading...</div>}>
+        <Suspense fallback={<TableLoadingSkeleton rows={5} columns={4} />}>
           {success && healthRecords && healthRecords.length > 0 ? (
-            <HealthRecordsTable healthRecords={healthRecords} />
+            <HealthRecordsTable healthRecords={healthRecords as any} />
           ) : (
             <EmptyState />
           )}

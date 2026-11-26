@@ -4,7 +4,7 @@ import { X, Calendar, DollarSign, CreditCard, FileText } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { format, parseISO } from "date-fns"
-import type { Tables } from "@/lib/supabase/database.types"
+import type { Tables } from "@/lib/pocketbase/types"
 import { Badge } from "@/components/ui/badge"
 
 interface DebtLoanDetailsModalProps {
@@ -138,11 +138,11 @@ export function DebtLoanDetailsModal({ debtLoan, isOpen, onClose }: DebtLoanDeta
             <div className="flex justify-between text-sm">
               <div>
                 <p className="text-gray-500">Created</p>
-                <p>{format(parseISO(debtLoan.created_at), "PPP")}</p>
+                <p>{debtLoan.created ? format(parseISO(debtLoan.created), "PPP") : "N/A"}</p>
               </div>
               <div className="text-right">
                 <p className="text-gray-500">Last Updated</p>
-                <p>{format(parseISO(debtLoan.updated_at), "PPP")}</p>
+                <p>{debtLoan.updated ? format(parseISO(debtLoan.updated), "PPP") : "N/A"}</p>
               </div>
             </div>
           </div>

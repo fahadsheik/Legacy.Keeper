@@ -6,10 +6,11 @@ import { InsuranceHeader } from "@/components/insurance/insurance-header"
 import { InsuranceTabs } from "@/components/insurance/insurance-tabs"
 import { InsuranceTable } from "@/components/insurance/insurance-table"
 import { getInsuranceCount } from "@/app/actions/insurance"
-import { cookies } from "next/headers"
 import { getCurrentRoleFromSession } from "@/app/actions/user-roles"
 import { redirect } from "next/navigation"
-import { createServerClient } from "@/lib/supabase/server"
+import { getAuthenticatedPocketBase } from "@/lib/pocketbase/client"
+import { getUserFromCookie } from "@/lib/pocketbase/auth"
+import { TableLoadingSkeleton } from "@/components/ui/loading-states"
 
 interface PageProps {
   searchParams: Promise<{
@@ -20,43 +21,34 @@ interface PageProps {
 }
 
 export default async function Page({ searchParams }: PageProps) {
-  const cookieStore = await cookies()
-  const supabase = createServerClient()
-  let currentRole = null
-  let userId = null
-  let session = null
-  try {
-    currentRole = await getCurrentRoleFromSession()
-    const sessionResult = await supabase.auth.getSession()
-    session = sessionResult.data.session
-    if (session) {
-      userId = session.user.id
-    }
-  } catch (error) {
-    console.error("Error getting current role:", error)
-  }
+  const [[user, currentRole], params] = await Promise.all([
+    Promise.all([
+      getUserFromCookie(),
+      getCurrentRoleFromSession().catch(() => null),
+    ]),
+    searchParams,
+  ])
 
-  // --- GUARD: Only allow access if user is not nominee, or nominee with 'Family' access ---
+  let userId = user?.id ?? null
+
   if (
     currentRole?.name === "nominee" &&
     (!currentRole.accessCategories || !currentRole.accessCategories.includes("Family"))
   ) {
     redirect("/dashboard")
   }
-  // -----------------------------------------------------------------------------
 
-  // If nominee, get related user's id by email
   if (currentRole?.name === "nominee" && currentRole.relatedUser?.email) {
-    const { data: relatedUser } = await supabase
-      .from("users")
-      .select("id")
-      .eq("email", currentRole.relatedUser.email)
-      .single()
-    if (relatedUser?.id) userId = relatedUser.id
+    try {
+      const pb = await getAuthenticatedPocketBase()
+      const result = await pb.collection("users").getList(1, 1, {
+        filter: `email = "${currentRole.relatedUser.email}"`,
+        fields: "id",
+      })
+      if (result.items[0]?.id) userId = result.items[0].id
+    } catch {}
   }
 
-  // Await searchParams before using its properties (Next.js 14+)
-  const params = await searchParams
   const page = typeof params.page === "string" ? Number(params.page) : 1
   const insuranceType = typeof params.type === "string" ? params.type : "All"
   const searchQuery = typeof params.search === "string" ? params.search : ""
@@ -64,10 +56,10 @@ export default async function Page({ searchParams }: PageProps) {
   const { count } = await getInsuranceCount()
 
   return (
-    <div className="flex flex-col gap-6">
+    <div className="flex flex-col gap-6 p-4 sm:p-6">
       <InsuranceHeader count={count} />
       <InsuranceTabs activeTab={insuranceType} />
-      <Suspense fallback={<div>Loading...</div>}>
+      <Suspense fallback={<TableLoadingSkeleton rows={5} columns={5} />}>
         <InsuranceTable currentPage={page} insuranceType={insuranceType} searchQuery={searchQuery} userId={userId} />
       </Suspense>
     </div>

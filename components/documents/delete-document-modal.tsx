@@ -17,10 +17,11 @@ interface DeleteDocumentModalProps {
   open: boolean
   onClose: () => void
   onDelete: () => void
+  documentId: string
   documentTitle: string
 }
 
-export function DeleteDocumentModal({ open, onClose, onDelete, documentTitle }: DeleteDocumentModalProps) {
+export function DeleteDocumentModal({ open, onClose, onDelete, documentId, documentTitle }: DeleteDocumentModalProps) {
   const [isDeleting, setIsDeleting] = useState(false)
   const { toast } = useToast()
 
@@ -28,7 +29,7 @@ export function DeleteDocumentModal({ open, onClose, onDelete, documentTitle }: 
     setIsDeleting(true)
 
     try {
-      const result = await deleteDocument({ id: documentTitle })
+      const result = await deleteDocument({ id: documentId })
 
       if (result.success) {
         onDelete()

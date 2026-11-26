@@ -4,7 +4,7 @@ import { useState } from "react"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
 import { Eye } from "lucide-react"
-import type { BusinessPlan } from "@/lib/supabase/database.types"
+import type { BusinessPlan } from "@/lib/pocketbase/types"
 
 interface ViewBusinessPlanModalProps {
   businessPlan: BusinessPlan

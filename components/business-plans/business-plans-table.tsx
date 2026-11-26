@@ -14,7 +14,7 @@ import {
   PaginationPrevious,
   PaginationNext,
 } from "@/components/ui/pagination"
-import type { BusinessPlan } from "@/lib/supabase/database.types"
+import type { BusinessPlan } from "@/lib/pocketbase/types"
 import { useRole } from "@/components/dashboard/role-context"
 
 interface BusinessPlansTableProps {

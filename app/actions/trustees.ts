@@ -1,50 +1,22 @@
 "use server"
 
-import { createServerClient } from "@/lib/supabase/server"
-import { createAdminClient } from "@/lib/supabase/admin"
 import { revalidatePath } from "next/cache"
-import { createClient } from "@supabase/supabase-js"
+import { getAuthenticatedPocketBase } from "@/lib/pocketbase/client"
+import { getUserFromCookie } from "@/lib/pocketbase/auth"
 import { v4 as uuidv4 } from "uuid"
+import { sendTrusteeInvitationEmail } from "./send-trustee-invitation-email"
 
 export async function addTrustee(formData: FormData) {
   try {
-    const supabase = createServerClient()
-    const adminClient = createAdminClient()
+    const pb = await getAuthenticatedPocketBase()
+    const user = await getUserFromCookie()
+    if (!user) return { error: "User not authenticated" }
 
-    // Get the current user
-    const {
-      data: { user },
-    } = await supabase.auth.getUser()
-
-    if (!user) {
-      return { error: "User not authenticated" }
-    }
-
-    // Validate user profile exists (should have been created during registration)
-    const { data: userProfile, error: profileError } = await supabase
-      .from("users")
-      .select("id")
-      .eq("id", user.id)
-      .single()
-
-    if (profileError || !userProfile) {
-      console.error("User profile not found:", profileError)
+    // Validate user profile exists
+    try {
+      await pb.collection("users").getOne(user.id)
+    } catch {
       return { error: "User profile not found. Please contact support or try logging out and back in." }
-    }
-
-    // Check if user already has a trustee
-    const { data: existingTrustees, error: checkError } = await supabase
-      .from("trustees")
-      .select("id")
-      .eq("user_id", user.id)
-
-    if (checkError) {
-      console.error("Error checking existing trustees:", checkError)
-      return { error: "Failed to check existing trustees" }
-    }
-
-    if (existingTrustees && existingTrustees.length > 0) {
-      return { error: "You can only add one trustee" }
     }
 
     // Extract form data
@@ -56,141 +28,76 @@ export async function addTrustee(formData: FormData) {
     const profilePhoto = formData.get("profilePhoto") as File
     const governmentId = formData.get("governmentId") as File
 
-    // Validate required fields
     if (!name || !email || !relationship || !phone || !approvalType) {
       return { error: "Missing required fields" }
-    }
-
-    // Create trustees bucket if it doesn't exist
-    const { data: buckets } = await adminClient.storage.listBuckets()
-    const bucketExists = buckets?.some((bucket) => bucket.name === "trustees")
-
-    if (!bucketExists) {
-      await adminClient.storage.createBucket("trustees", {
-        public: true,
-        fileSizeLimit: 10485760, // 10MB
-      })
-    }
-
-    // Upload profile photo if provided
-    let profilePhotoUrl = null
-    if (profilePhoto && profilePhoto.size > 0) {
-      const profilePhotoExt = profilePhoto.name.split(".").pop()
-      const profilePhotoPath = `${user.id}/${uuidv4()}.${profilePhotoExt}`
-
-      // Use admin client to bypass RLS
-      const { error: uploadError } = await adminClient.storage.from("trustees").upload(profilePhotoPath, profilePhoto, {
-        contentType: profilePhoto.type,
-        upsert: true,
-      })
-
-      if (uploadError) {
-        console.error("Error uploading profile photo:", uploadError)
-        return { error: "Failed to upload profile photo" }
-      }
-
-      const { data: urlData } = adminClient.storage.from("trustees").getPublicUrl(profilePhotoPath)
-
-      profilePhotoUrl = urlData.publicUrl
-    }
-
-    // Upload government ID if provided
-    let governmentIdUrl = null
-    if (governmentId && governmentId.size > 0) {
-      const governmentIdExt = governmentId.name.split(".").pop()
-      const governmentIdPath = `${user.id}/${uuidv4()}.${governmentIdExt}`
-
-      // Use admin client to bypass RLS
-      const { error: uploadError } = await adminClient.storage.from("trustees").upload(governmentIdPath, governmentId, {
-        contentType: governmentId.type,
-        upsert: true,
-      })
-
-      if (uploadError) {
-        console.error("Error uploading government ID:", uploadError)
-        return { error: "Failed to upload government ID" }
-      }
-
-      const { data: urlData } = adminClient.storage.from("trustees").getPublicUrl(governmentIdPath)
-
-      governmentIdUrl = urlData.publicUrl
     }
 
     // Generate invitation token
     const invitationToken = uuidv4()
     const now = new Date().toISOString()
 
-    // Insert trustee record using admin client to bypass RLS
-    const { data, error } = await adminClient
-      .from("trustees")
-      .insert({
-        user_id: user.id,
-        name,
-        email,
-        relationship,
-        phone,
-        profile_photo_url: profilePhotoUrl,
-        government_id_url: governmentIdUrl,
-        approval_type: approvalType,
-        status: "pending",
-        invitation_token: invitationToken,
-        invitation_sent_at: now,
-      })
-      .select()
-      .single()
+    // Build FormData for PocketBase file upload
+    const pbFormData = new FormData()
+    pbFormData.append("user_id", user.id)
+    pbFormData.append("name", name)
+    pbFormData.append("email", email)
+    pbFormData.append("relationship", relationship)
+    pbFormData.append("phone", phone)
+    pbFormData.append("approval_type", approvalType)
+    pbFormData.append("status", "pending")
+    pbFormData.append("invitation_token", invitationToken)
+    pbFormData.append("invitation_sent_at", now)
 
-    if (error) {
-      console.error("Error adding trustee:", error)
-      return { error: "Failed to add trustee" }
+    if (profilePhoto && profilePhoto.size > 0) {
+      pbFormData.append("profile_photo_url", profilePhoto)
+    }
+    if (governmentId && governmentId.size > 0) {
+      pbFormData.append("government_id_url", governmentId)
     }
 
-    // Create notification for trustee if user exists
-    const { data: trusteeUser, error: trusteeUserError } = await adminClient
-      .from("users")
-      .select("id")
-      .eq("email", email)
-      .single()
-    if (!trusteeUserError && trusteeUser) {
-      // Generate invitation link with token
-      const invitationLink = `/trustee-onboarding?token=${invitationToken}`
-      await adminClient.from("notifications").insert({
-        user_id: trusteeUser.id,
-        title: "Trustee Invitation",
-        message: `${user.user_metadata?.name || user.email} has invited you to be their trustee.`,
-        type: "invitation_received",
-        data: {
-          invitationLink,
-          trusteeId: data.id,
-          inviterName: user.user_metadata?.name || user.email
-        },
+    const data = await pb.collection("trustees").create(pbFormData)
+
+    // Send internal notification if trustee user exists in system
+    const { notifyTrusteeInvitation } = await import("./internal-notifications")
+    await notifyTrusteeInvitation({
+      trusteeEmail: email,
+      trusteeName: name,
+      trusteeId: data.id,
+      inviterName: user.name || user.email || "A Legacy Keeper user",
+      invitationToken,
+      approvalType,
+    })
+
+    // Send invitation email
+    try {
+      await sendTrusteeInvitationEmail({
+        trusteeId: data.id,
+        trusteeName: name,
+        trusteeEmail: email,
+        inviterName: user.name || user.email || "A Legacy Keeper user",
+        invitationToken,
+        approvalType,
       })
+    } catch (emailError) {
+      console.error("Error sending trustee invitation email:", emailError)
+      // Non-fatal: email failure should not block trustee creation
     }
 
     revalidatePath("/dashboard/trustees")
     revalidatePath("/dashboard")
-
     return { data }
-  } catch (error) {
+  } catch (error: any) {
     console.error("Error in addTrustee:", error)
-    return { error: "An unexpected error occurred" }
+    return { error: error.message ?? "An unexpected error occurred" }
   }
 }
 
 export async function updateTrustee(formData: FormData) {
   try {
-    const supabase = createServerClient()
-    const adminClient = createAdminClient()
+    const pb = await getAuthenticatedPocketBase()
+    const user = await getUserFromCookie()
+    if (!user) return { error: "User not authenticated" }
 
-    // Get the current user
-    const {
-      data: { user },
-    } = await supabase.auth.getUser()
-
-    if (!user) {
-      return { error: "User not authenticated" }
-    }
-
-    // Extract form data
     const id = formData.get("id") as string
     const name = formData.get("name") as string
     const email = formData.get("email") as string
@@ -200,295 +107,151 @@ export async function updateTrustee(formData: FormData) {
     const profilePhoto = formData.get("profilePhoto") as File
     const governmentId = formData.get("governmentId") as File
 
-    // Validate required fields
     if (!id || !name || !email || !relationship || !phone || !approvalType) {
       return { error: "Missing required fields" }
     }
 
-    // Get existing trustee data
-    const { data: existingTrustee, error: getError } = await supabase
-      .from("trustees")
-      .select("*")
-      .eq("id", id)
-      .eq("user_id", user.id)
-      .single()
-
-    if (getError) {
-      console.error("Error getting trustee:", getError)
-      return { error: "Failed to get trustee" }
+    // Verify ownership
+    const existing = await pb.collection("trustees").getOne(id)
+    if (existing.user_id !== user.id) {
+      return { error: "Unauthorized" }
     }
 
-    // Create trustees bucket if it doesn't exist
-    const { data: buckets } = await adminClient.storage.listBuckets()
-    const bucketExists = buckets?.some((bucket) => bucket.name === "trustees")
+    const pbFormData = new FormData()
+    pbFormData.append("name", name)
+    pbFormData.append("email", email)
+    pbFormData.append("relationship", relationship)
+    pbFormData.append("phone", phone)
+    pbFormData.append("approval_type", approvalType)
 
-    if (!bucketExists) {
-      await adminClient.storage.createBucket("trustees", {
-        public: true,
-        fileSizeLimit: 10485760, // 10MB
-      })
-    }
-
-    // Upload profile photo if provided
-    let profilePhotoUrl = existingTrustee.profile_photo_url
     if (profilePhoto && profilePhoto.size > 0) {
-      const profilePhotoExt = profilePhoto.name.split(".").pop()
-      const profilePhotoPath = `${user.id}/${uuidv4()}.${profilePhotoExt}`
-
-      // Use admin client to bypass RLS
-      const { error: uploadError } = await adminClient.storage.from("trustees").upload(profilePhotoPath, profilePhoto, {
-        contentType: profilePhoto.type,
-        upsert: true,
-      })
-
-      if (uploadError) {
-        console.error("Error uploading profile photo:", uploadError)
-        return { error: "Failed to upload profile photo" }
-      }
-
-      const { data: urlData } = adminClient.storage.from("trustees").getPublicUrl(profilePhotoPath)
-
-      profilePhotoUrl = urlData.publicUrl
+      pbFormData.append("profile_photo_url", profilePhoto)
     }
-
-    // Upload government ID if provided
-    let governmentIdUrl = existingTrustee.government_id_url
     if (governmentId && governmentId.size > 0) {
-      const governmentIdExt = governmentId.name.split(".").pop()
-      const governmentIdPath = `${user.id}/${uuidv4()}.${governmentIdExt}`
-
-      // Use admin client to bypass RLS
-      const { error: uploadError } = await adminClient.storage.from("trustees").upload(governmentIdPath, governmentId, {
-        contentType: governmentId.type,
-        upsert: true,
-      })
-
-      if (uploadError) {
-        console.error("Error uploading government ID:", uploadError)
-        return { error: "Failed to upload government ID" }
-      }
-
-      const { data: urlData } = adminClient.storage.from("trustees").getPublicUrl(governmentIdPath)
-
-      governmentIdUrl = urlData.publicUrl
+      pbFormData.append("government_id_url", governmentId)
     }
 
-    // Update trustee record using admin client to bypass RLS
-    const { data, error } = await adminClient
-      .from("trustees")
-      .update({
-        name,
-        email,
-        relationship,
-        phone,
-        profile_photo_url: profilePhotoUrl,
-        government_id_url: governmentIdUrl,
-        approval_type: approvalType,
-        updated_at: new Date().toISOString(),
-      })
-      .eq("id", id)
-      .eq("user_id", user.id)
-      .select()
-      .single()
-
-    if (error) {
-      console.error("Error updating trustee:", error)
-      return { error: "Failed to update trustee" }
-    }
+    const data = await pb.collection("trustees").update(id, pbFormData)
 
     revalidatePath("/dashboard/trustees")
     revalidatePath("/dashboard")
-
     return { data }
-  } catch (error) {
+  } catch (error: any) {
     console.error("Error in updateTrustee:", error)
-    return { error: "An unexpected error occurred" }
+    return { error: error.message ?? "An unexpected error occurred" }
   }
 }
 
 export async function deleteTrustee(id: string) {
   try {
-    const supabase = createServerClient()
-    const adminClient = createAdminClient()
+    const pb = await getAuthenticatedPocketBase()
+    const user = await getUserFromCookie()
+    if (!user) return { error: "User not authenticated" }
 
-    // Get the current user
-    const {
-      data: { user },
-    } = await supabase.auth.getUser()
-
-    if (!user) {
-      return { error: "User not authenticated" }
-    }
-
-    // Fetch the trustee record first
-    const { data: trustee, error: fetchError } = await adminClient
-      .from("trustees")
-      .select("*")
-      .eq("id", id)
-      .eq("user_id", user.id)
-      .single()
-
-    if (fetchError || !trustee) {
-      console.error("Error fetching trustee for delete:", fetchError)
+    // Fetch the trustee record first to verify ownership
+    const trustee = await pb.collection("trustees").getOne(id)
+    if (trustee.user_id !== user.id) {
       return { error: "Trustee not found" }
     }
 
-    // Delete related notifications for this trustee
-    await adminClient
-      .from("notifications")
-      .delete()
-      .eq("type", "invitation_received")
-      .contains("data", { trusteeId: id })
-
-    // Delete the trustee role from user_roles table
-    const { error: roleDeleteError } = await adminClient
-      .from("user_roles")
-      .delete()
-      .eq("user_id", trustee.trustee_id)
-      .eq("related_user_id", user.id)
-      .eq("role_id", (await adminClient.from("roles").select("id").eq("name", "trustee").single()).data?.id)
-
-    if (roleDeleteError) {
-      console.error("Error deleting trustee role:", roleDeleteError)
-      return { error: "Failed to delete trustee role" }
+    // Delete related notifications
+    try {
+      const notifs = await pb
+        .collection("notifications")
+        .getFullList({ filter: `type = "invitation_received"` })
+      for (const n of notifs) {
+        if (n.data?.trusteeId === id) {
+          await pb.collection("notifications").delete(n.id)
+        }
+      }
+    } catch {
+      // Non-fatal
     }
 
-    // Delete trustee record using admin client to bypass RLS
-    const { error } = await adminClient.from("trustees").delete().eq("id", id).eq("user_id", user.id)
-
-    if (error) {
-      console.error("Error deleting trustee:", error)
-      return { error: "Failed to delete trustee" }
+    // Remove trustee role from user_roles
+    try {
+      const roles = await pb
+        .collection("roles")
+        .getFullList({ filter: `name = "trustee"` })
+      if (roles.length > 0 && trustee.trustee_id) {
+        const userRoles = await pb.collection("user_roles").getFullList({
+          filter: `user_id = "${trustee.trustee_id}" && related_user_id = "${user.id}" && role_id = "${roles[0].id}"`,
+        })
+        for (const ur of userRoles) {
+          await pb.collection("user_roles").delete(ur.id)
+        }
+      }
+    } catch {
+      // Non-fatal
     }
+
+    await pb.collection("trustees").delete(id)
 
     revalidatePath("/dashboard/trustees")
     revalidatePath("/dashboard")
-
     return { success: true }
-  } catch (error) {
+  } catch (error: any) {
     console.error("Error in deleteTrustee:", error)
-    return { error: "An unexpected error occurred" }
+    return { error: error.message ?? "An unexpected error occurred" }
   }
 }
 
 export async function getTrustees() {
   try {
-    const supabase = createServerClient()
+    const pb = await getAuthenticatedPocketBase()
+    const user = await getUserFromCookie()
+    if (!user) return { error: "User not authenticated" }
 
-    // Get the current user
-    const {
-      data: { user },
-    } = await supabase.auth.getUser()
-
-    if (!user) {
-      return { error: "User not authenticated" }
-    }
-
-    // Get trustees
-    const { data, error } = await supabase
-      .from("trustees")
-      .select("*")
-      .eq("user_id", user.id)
-      .order("created_at", { ascending: false })
-
-    if (error) {
-      console.error("Error getting trustees:", error)
-      return { error: "Failed to get trustees" }
-    }
+    const data = await pb
+      .collection("trustees")
+      .getFullList({ filter: `user_id = "${user.id}"`, sort: "-created" })
 
     return { data }
-  } catch (error) {
+  } catch (error: any) {
     console.error("Error in getTrustees:", error)
-    return { error: "An unexpected error occurred" }
+    return { error: error.message ?? "An unexpected error occurred" }
   }
 }
 
 export async function getTrusteeCount() {
   try {
-    const supabase = createServerClient()
+    const pb = await getAuthenticatedPocketBase()
+    const user = await getUserFromCookie()
+    if (!user) return { error: "User not authenticated" }
 
-    // Get the current user
-    const {
-      data: { user },
-    } = await supabase.auth.getUser()
+    const result = await pb
+      .collection("trustees")
+      .getList(1, 1, { filter: `user_id = "${user.id}"` })
 
-    if (!user) {
-      return { error: "User not authenticated" }
-    }
-
-    // Get trustee count
-    const { count, error } = await supabase
-      .from("trustees")
-      .select("*", { count: "exact", head: true })
-      .eq("user_id", user.id)
-
-    if (error) {
-      console.error("Error getting trustee count:", error)
-      return { error: "Failed to get trustee count" }
-    }
-
-    return { count }
-  } catch (error) {
+    return { count: result.totalItems }
+  } catch (error: any) {
     console.error("Error in getTrusteeCount:", error)
-    return { error: "An unexpected error occurred" }
+    return { error: error.message ?? "An unexpected error occurred" }
   }
 }
 
 // Get trustee details for onboarding using current user session
 export async function getTrusteeOnboardingDetailsFromSession() {
   try {
-    console.log("Fetching trustee details from current user session")
-    const supabase = createServerClient()
+    const pb = await getAuthenticatedPocketBase()
+    const user = await getUserFromCookie()
+    if (!user) return { success: false, error: "User not authenticated" }
 
-    // Get the current authenticated user
-    const { data: { user }, error: authError } = await supabase.auth.getUser()
+    const trustees = await pb
+      .collection("trustees")
+      .getFullList({ filter: `email = "${user.email}"` })
 
-    if (authError || !user) {
-      console.error("Error getting authenticated user:", authError)
-      return { success: false, error: "User not authenticated" }
-    }
-
-    console.log("Current user:", user.email)
-
-    // Use admin client for database queries
-    const supabaseAdmin = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!)
-
-    // Find the trustee record by email
-    const { data: trustee, error: trusteeError } = await supabaseAdmin
-      .from("trustees")
-      .select(`
-        id,
-        name,
-        email,
-        relationship,
-        phone,
-        profile_photo_url,
-        user_id,
-        status,
-        invitation_token
-      `)
-      .eq("email", user.email)
-      .single()
-
-    if (trusteeError) {
-      console.error("Error fetching trustee:", trusteeError)
+    if (trustees.length === 0) {
       return { success: false, error: "Trustee not found. You may not have been invited as a trustee." }
     }
 
-    console.log("Found trustee:", trustee)
+    const trustee = trustees[0]
 
-    // Get the inviter's details separately
-    const { data: inviterData, error: inviterError } = await supabaseAdmin
-      .from("users")
-      .select("name, email, government_id_url")
-      .eq("id", trustee.user_id)
-      .single()
-
-    if (inviterError) {
-      console.error("Error fetching inviter:", inviterError)
-      // Continue without inviter data rather than failing completely
-    } else {
-      console.log("Found inviter:", inviterData)
+    let inviterData: any = null
+    try {
+      inviterData = await pb.collection("users").getOne(trustee.user_id)
+    } catch {
+      // Continue without inviter data
     }
 
     return {
@@ -499,17 +262,17 @@ export async function getTrusteeOnboardingDetailsFromSession() {
         email: trustee.email,
         relationship: trustee.relationship,
         phone: trustee.phone,
-        profilePhotoUrl: trustee.profile_photo_url,
+        profilePhotoUrl: trustee.profile_photo_url || null,
         status: trustee.status,
         invitationToken: trustee.invitation_token,
         inviter: {
           name: inviterData?.name || "Legacy Keeper User",
           email: inviterData?.email || "",
-          profilePhotoUrl: inviterData?.government_id_url || null
-        }
-      }
+          profilePhotoUrl: inviterData?.government_id_url || null,
+        },
+      },
     }
-  } catch (error) {
+  } catch (error: any) {
     console.error("Error in getTrusteeOnboardingDetailsFromSession:", error)
     return { success: false, error: "An unexpected error occurred" }
   }
@@ -518,56 +281,23 @@ export async function getTrusteeOnboardingDetailsFromSession() {
 // Get trustee details for onboarding (legacy email-based method)
 export async function getTrusteeOnboardingDetails(email: string) {
   try {
-    console.log("Fetching trustee details for email:", email)
-    const supabaseAdmin = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!)
+    const pb = await getAuthenticatedPocketBase()
 
-    // First, let's check if there are any trustees in the database
-    const { data: allTrustees, error: allTrusteesError } = await supabaseAdmin
-      .from("trustees")
-      .select("email")
-      .limit(10)
+    const trustees = await pb
+      .collection("trustees")
+      .getFullList({ filter: `email = "${email}"` })
 
-    console.log("All trustees in database:", allTrustees)
-    if (allTrusteesError) {
-      console.error("Error fetching all trustees:", allTrusteesError)
-    } else if (allTrustees && allTrustees.length === 0) {
-      console.log("No trustees found in the database")
-    }
-
-    // Find the trustee record by email
-    const { data: trustee, error: trusteeError } = await supabaseAdmin
-      .from("trustees")
-      .select(`
-        id,
-        name,
-        email,
-        relationship,
-        phone,
-        profile_photo_url,
-        user_id
-      `)
-      .eq("email", email)
-      .single()
-
-    if (trusteeError) {
-      console.error("Error fetching trustee:", trusteeError)
+    if (trustees.length === 0) {
       return { success: false, error: "Trustee not found or invalid email" }
     }
 
-    console.log("Found trustee:", trustee)
+    const trustee = trustees[0]
 
-    // Get the inviter's details separately
-    const { data: inviterData, error: inviterError } = await supabaseAdmin
-      .from("users")
-      .select("name, email, government_id_url")
-      .eq("id", trustee.user_id)
-      .single()
-
-    if (inviterError) {
-      console.error("Error fetching inviter:", inviterError)
-      // Continue without inviter data rather than failing completely
-    } else {
-      console.log("Found inviter:", inviterData)
+    let inviterData: any = null
+    try {
+      inviterData = await pb.collection("users").getOne(trustee.user_id)
+    } catch {
+      // Continue without inviter data
     }
 
     return {
@@ -578,15 +308,15 @@ export async function getTrusteeOnboardingDetails(email: string) {
         email: trustee.email,
         relationship: trustee.relationship,
         phone: trustee.phone,
-        profilePhotoUrl: trustee.profile_photo_url,
+        profilePhotoUrl: trustee.profile_photo_url || null,
         inviter: {
           name: inviterData?.name || "Legacy Keeper User",
           email: inviterData?.email || "",
-          profilePhotoUrl: inviterData?.government_id_url || null
-        }
-      }
+          profilePhotoUrl: inviterData?.government_id_url || null,
+        },
+      },
     }
-  } catch (error) {
+  } catch (error: any) {
     console.error("Error in getTrusteeOnboardingDetails:", error)
     return { success: false, error: "An unexpected error occurred" }
   }
@@ -595,191 +325,388 @@ export async function getTrusteeOnboardingDetails(email: string) {
 // Accept trustee invitation
 export async function acceptTrusteeInvitation(token: string) {
   try {
-    console.log("Accepting trustee invitation with token:", token)
-    const supabase = createServerClient()
-    const adminClient = createAdminClient()
+    const pb = await getAuthenticatedPocketBase()
+    const user = await getUserFromCookie()
+    if (!user) return { success: false, error: "User not authenticated" }
 
-    // Get current user
-    const { data: { user }, error: authError } = await supabase.auth.getUser()
-    if (authError || !user) {
-      return { success: false, error: "User not authenticated" }
-    }
+    const trustees = await pb
+      .collection("trustees")
+      .getFullList({ filter: `invitation_token = "${token}" && email = "${user.email}"` })
 
-    // Find trustee by token and email
-    const { data: trustee, error: trusteeError } = await adminClient
-      .from("trustees")
-      .select("*")
-      .eq("invitation_token", token)
-      .eq("email", user.email)
-      .single()
-
-    if (trusteeError || !trustee) {
-      console.error("Error finding trustee:", trusteeError)
+    if (trustees.length === 0) {
       return { success: false, error: "Invalid invitation token or you're not authorized to accept this invitation" }
     }
 
-    // Check if already responded
+    const trustee = trustees[0]
+
     if (trustee.status !== "pending") {
       return { success: false, error: `Invitation already ${trustee.status}` }
     }
 
     const now = new Date().toISOString()
 
-    // Update trustee status and invalidate token
-    const { data: updatedTrustee, error: updateError } = await adminClient
-      .from("trustees")
-      .update({
-        status: "accepted",
-        approval_type: "accepted",
-        invitation_responded_at: now,
-        updated_at: now,
-        invitation_token: null
-      })
-      .eq("id", trustee.id)
-      .select()
-      .single()
-
-    if (updateError) {
-      console.error("Error updating trustee status:", updateError)
-      return { success: false, error: "Failed to accept invitation" }
-    }
-
-    // Delete related notifications for this trustee invitation
-    await adminClient
-      .from("notifications")
-      .delete()
-      .eq("user_id", user.id)
-      .eq("type", "invitation_received")
-      .contains("data", { trusteeId: trustee.id })
-
-    // Get trustee role ID
-    const { data: trusteeRole, error: roleError } = await adminClient
-      .from("roles")
-      .select("id")
-      .eq("name", "trustee")
-      .single()
-
-    if (roleError || !trusteeRole) {
-      console.error("Trustee role not found:", roleError)
-      return { success: false, error: "Trustee role not found in system" }
-    }
-
-    // Add trustee role to user_roles table
-    const { error: roleAssignError } = await adminClient
-      .from("user_roles")
-      .insert({
-        user_id: user.id,
-        role_id: trusteeRole.id,
-        related_user_id: trustee.user_id, // The person who invited them
-        created_at: now
-      })
-
-    if (roleAssignError) {
-      console.error("Error assigning trustee role:", roleAssignError)
-      // Don't fail the acceptance if role assignment fails, but log it
-      console.warn("Trustee invitation accepted but role assignment failed")
-    }
-
-    // Send notification to inviter
-    await adminClient.from("notifications").insert({
-      user_id: trustee.user_id,
-      title: "Trustee Invitation Accepted",
-      message: `${trustee.name} (${trustee.email}) has accepted your trustee invitation.`,
-      type: "invitation_received",
-      data: {
-        trusteeId: trustee.id,
-        trusteeName: trustee.name,
-        trusteeEmail: trustee.email,
-        action: "accepted"
-      }
+    const updatedTrustee = await pb.collection("trustees").update(trustee.id, {
+      status: "accepted",
+      approval_type: "accepted",
+      invitation_responded_at: now,
+      invitation_token: null,
     })
 
-    console.log("Trustee invitation accepted successfully:", updatedTrustee)
+    // Delete related notifications
+    try {
+      const notifs = await pb.collection("notifications").getFullList({
+        filter: `user_id = "${user.id}" && type = "invitation_received"`,
+      })
+      for (const n of notifs) {
+        if (n.data?.trusteeId === trustee.id) {
+          await pb.collection("notifications").delete(n.id)
+        }
+      }
+    } catch {
+      // Non-fatal
+    }
+
+    // Assign trustee role
+    try {
+      const roles = await pb.collection("roles").getFullList({ filter: `name = "trustee"` })
+      if (roles.length > 0) {
+        await pb.collection("user_roles").create({
+          user_id: user.id,
+          role_id: roles[0].id,
+          related_user_id: trustee.user_id,
+        })
+      }
+    } catch (e: any) {
+      console.warn("Trustee invitation accepted but role assignment failed:", e.message)
+    }
+
+    // Notify inviter
+    try {
+      await pb.collection("notifications").create({
+        user_id: trustee.user_id,
+        title: "Trustee Invitation Accepted",
+        message: `${trustee.name} (${trustee.email}) has accepted your trustee invitation.`,
+        type: "invitation_received",
+        data: {
+          trusteeId: trustee.id,
+          trusteeName: trustee.name,
+          trusteeEmail: trustee.email,
+          action: "accepted",
+        },
+      })
+    } catch {
+      // Non-fatal
+    }
+
     return { success: true, data: updatedTrustee }
-  } catch (error) {
+  } catch (error: any) {
     console.error("Error in acceptTrusteeInvitation:", error)
     return { success: false, error: "An unexpected error occurred" }
   }
 }
 
 // Reject trustee invitation
-export async function rejectTrusteeInvitation(token: string) {
+export async function rejectTrusteeInvitation(token: string, reason?: string) {
   try {
-    console.log("Rejecting trustee invitation with token:", token)
-    const supabase = createServerClient()
-    const adminClient = createAdminClient()
+    const pb = await getAuthenticatedPocketBase()
+    const user = await getUserFromCookie()
+    if (!user) return { success: false, error: "User not authenticated" }
 
-    // Get current user
-    const { data: { user }, error: authError } = await supabase.auth.getUser()
-    if (authError || !user) {
-      return { success: false, error: "User not authenticated" }
-    }
+    const trustees = await pb
+      .collection("trustees")
+      .getFullList({ filter: `invitation_token = "${token}" && email = "${user.email}"` })
 
-    // Find trustee by token and email
-    const { data: trustee, error: trusteeError } = await adminClient
-      .from("trustees")
-      .select("*")
-      .eq("invitation_token", token)
-      .eq("email", user.email)
-      .single()
-
-    if (trusteeError || !trustee) {
-      console.error("Error finding trustee:", trusteeError)
+    if (trustees.length === 0) {
       return { success: false, error: "Invalid invitation token or you're not authorized to reject this invitation" }
     }
 
-    // Check if already responded
+    const trustee = trustees[0]
+
     if (trustee.status !== "pending") {
       return { success: false, error: `Invitation already ${trustee.status}` }
     }
 
     const now = new Date().toISOString()
 
-    // Update trustee status and invalidate token
-    const { data: updatedTrustee, error: updateError } = await adminClient
-      .from("trustees")
-      .update({
-        status: "rejected",
-        approval_type: "rejected",
-        invitation_responded_at: now,
-        updated_at: now,
-        invitation_token: null
-      })
-      .eq("id", trustee.id)
-      .select()
-      .single()
+    const updatedTrustee = await pb.collection("trustees").update(trustee.id, {
+      status: "rejected",
+      approval_type: "rejected",
+      invitation_responded_at: now,
+      invitation_token: null,
+      ...(reason ? { rejection_reason: reason } : {}),
+    })
 
-    if (updateError) {
-      console.error("Error updating trustee status:", updateError)
-      return { success: false, error: "Failed to reject invitation" }
+    // Delete related notifications
+    try {
+      const notifs = await pb.collection("notifications").getFullList({
+        filter: `user_id = "${user.id}" && type = "invitation_received"`,
+      })
+      for (const n of notifs) {
+        if (n.data?.trusteeId === trustee.id) {
+          await pb.collection("notifications").delete(n.id)
+        }
+      }
+    } catch {
+      // Non-fatal
     }
 
-    // Delete related notifications for this trustee invitation
-    await adminClient
-      .from("notifications")
-      .delete()
-      .eq("user_id", user.id)
-      .eq("type", "invitation_received")
-      .contains("data", { trusteeId: trustee.id })
+    // Notify inviter
+    try {
+      await pb.collection("notifications").create({
+        user_id: trustee.user_id,
+        title: "Trustee Invitation Rejected",
+        message: `${trustee.name} (${trustee.email}) has rejected your trustee invitation.`,
+        type: "invitation_received",
+        data: {
+          trusteeId: trustee.id,
+          trusteeName: trustee.name,
+          trusteeEmail: trustee.email,
+          action: "rejected",
+        },
+      })
+    } catch {
+      // Non-fatal
+    }
 
-    // Send notification to inviter
-    await adminClient.from("notifications").insert({
-      user_id: trustee.user_id,
-      title: "Trustee Invitation Rejected",
-      message: `${trustee.name} (${trustee.email}) has rejected your trustee invitation.`,
-      type: "invitation_received",
+    return { success: true, data: updatedTrustee }
+  } catch (error: any) {
+    console.error("Error in rejectTrusteeInvitation:", error)
+    return { success: false, error: "An unexpected error occurred" }
+  }
+}
+
+// Accept trustee invitation by token only — no user session required
+// Used when the trustee may not have an account yet
+export async function acceptTrusteeInvitationByToken(token: string) {
+  try {
+    const pb = await getAuthenticatedPocketBase()
+
+    const trustees = await pb
+      .collection("trustees")
+      .getFullList({ filter: `invitation_token = "${token}"` })
+
+    if (trustees.length === 0) {
+      return { success: false, error: "Invalid or expired invitation token" }
+    }
+
+    const trustee = trustees[0]
+
+    if (trustee.status !== "pending") {
+      return { success: false, error: `Invitation already ${trustee.status}` }
+    }
+
+    const now = new Date().toISOString()
+
+    const updatedTrustee = await pb.collection("trustees").update(trustee.id, {
+      status: "accepted",
+      approval_type: trustee.approval_type || "accepted",
+      invitation_responded_at: now,
+      // Keep invitation_token so the trustee hub can still look up by token
+    })
+
+    // Try to assign trustee role if the user already has an account
+    try {
+      const trusteeUsers = await pb
+        .collection("users")
+        .getFullList({ filter: `email = "${trustee.email}"` })
+      if (trusteeUsers.length > 0) {
+        const roles = await pb.collection("roles").getFullList({ filter: `name = "trustee"` })
+        if (roles.length > 0) {
+          await pb.collection("user_roles").create({
+            user_id: trusteeUsers[0].id,
+            role_id: roles[0].id,
+            related_user_id: trustee.user_id,
+          })
+        }
+      }
+    } catch {
+      // Non-fatal — role can be assigned when they register/login
+    }
+
+    // Notify inviter
+    try {
+      await pb.collection("notifications").create({
+        user_id: trustee.user_id,
+        title: "Trustee Invitation Accepted",
+        message: `${trustee.name} (${trustee.email}) has accepted your trustee invitation.`,
+        type: "invitation_received",
+        data: {
+          trusteeId: trustee.id,
+          trusteeName: trustee.name,
+          trusteeEmail: trustee.email,
+          action: "accepted",
+        },
+      })
+    } catch {
+      // Non-fatal
+    }
+
+    return { success: true, data: updatedTrustee }
+  } catch (error: any) {
+    console.error("Error in acceptTrusteeInvitationByToken:", error)
+    return { success: false, error: "An unexpected error occurred" }
+  }
+}
+
+// Reject trustee invitation by token only — no user session required
+export async function rejectTrusteeInvitationByToken(token: string, reason?: string) {
+  try {
+    const pb = await getAuthenticatedPocketBase()
+
+    const trustees = await pb
+      .collection("trustees")
+      .getFullList({ filter: `invitation_token = "${token}"` })
+
+    if (trustees.length === 0) {
+      return { success: false, error: "Invalid or expired invitation token" }
+    }
+
+    const trustee = trustees[0]
+
+    if (trustee.status !== "pending") {
+      return { success: false, error: `Invitation already ${trustee.status}` }
+    }
+
+    const now = new Date().toISOString()
+
+    const updatedTrustee = await pb.collection("trustees").update(trustee.id, {
+      status: "rejected",
+      invitation_responded_at: now,
+      invitation_token: null,
+      ...(reason ? { rejection_reason: reason } : {}),
+    })
+
+    // Notify inviter
+    try {
+      await pb.collection("notifications").create({
+        user_id: trustee.user_id,
+        title: "Trustee Invitation Rejected",
+        message: `${trustee.name} (${trustee.email}) has rejected your trustee invitation.`,
+        type: "invitation_received",
+        data: {
+          trusteeId: trustee.id,
+          trusteeName: trustee.name,
+          trusteeEmail: trustee.email,
+          action: "rejected",
+        },
+      })
+    } catch {
+      // Non-fatal
+    }
+
+    return { success: true, data: updatedTrustee }
+  } catch (error: any) {
+    console.error("Error in rejectTrusteeInvitationByToken:", error)
+    return { success: false, error: "An unexpected error occurred" }
+  }
+}
+
+// Get trustee hub data by token — no auth required, uses admin PocketBase
+export async function getTrusteeHubDataByToken(token: string) {
+  try {
+    const pb = await getAuthenticatedPocketBase()
+
+    const trustees = await pb
+      .collection("trustees")
+      .getFullList({ filter: `invitation_token = "${token}" || (status = "accepted" && invitation_token = null)` })
+
+    // Try exact token match first, then fall back to email lookup via stored token
+    let trustee = trustees.find(t => t.invitation_token === token)
+
+    // If token was cleared after acceptance, we can't look up by token anymore
+    // The confirm page should pass the original token before it's cleared
+    if (!trustee) {
+      return { success: false, error: "Trustee record not found for this token" }
+    }
+
+    let ownerData: any = null
+    try {
+      ownerData = await pb.collection("users").getOne(trustee.user_id)
+    } catch {}
+
+    let nominees: any[] = []
+    try {
+      nominees = await pb
+        .collection("nominees")
+        .getFullList({ filter: `user_id = "${trustee.user_id}"`, sort: "-created" })
+    } catch {}
+
+    let trusteeUserId: string | null = null
+    try {
+      const trusteeUsers = await pb
+        .collection("users")
+        .getFullList({ filter: `email = "${trustee.email}"` })
+      if (trusteeUsers.length > 0) trusteeUserId = trusteeUsers[0].id
+    } catch {}
+
+    return {
+      success: true,
       data: {
         trusteeId: trustee.id,
         trusteeName: trustee.name,
         trusteeEmail: trustee.email,
-        action: "rejected"
-      }
-    })
+        approvalType: trustee.approval_type,
+        status: trustee.status,
+        trusteeUserId,
+        owner: {
+          id: trustee.user_id,
+          name: ownerData?.name || ownerData?.email || "User",
+          email: ownerData?.email || "",
+        },
+        nominees,
+      },
+    }
+  } catch (error: any) {
+    console.error("Error in getTrusteeHubDataByToken:", error)
+    return { success: false, error: "An unexpected error occurred" }
+  }
+}
 
-    console.log("Trustee invitation rejected successfully:", updatedTrustee)
-    return { success: true, data: updatedTrustee }
-  } catch (error) {
-    console.error("Error in rejectTrusteeInvitation:", error)
+// Get trustee hub data by trustee email — used after token is cleared
+export async function getTrusteeHubDataByEmail(email: string, ownerId: string) {
+  try {
+    const pb = await getAuthenticatedPocketBase()
+
+    const trustees = await pb
+      .collection("trustees")
+      .getFullList({ filter: `email = "${email}" && user_id = "${ownerId}" && status = "accepted"` })
+
+    if (trustees.length === 0) {
+      return { success: false, error: "Trustee record not found" }
+    }
+
+    const trustee = trustees[0]
+
+    let ownerData: any = null
+    try {
+      ownerData = await pb.collection("users").getOne(trustee.user_id)
+    } catch {}
+
+    let nominees: any[] = []
+    try {
+      nominees = await pb
+        .collection("nominees")
+        .getFullList({ filter: `user_id = "${trustee.user_id}"`, sort: "-created" })
+    } catch {}
+
+    return {
+      success: true,
+      data: {
+        trusteeId: trustee.id,
+        trusteeName: trustee.name,
+        trusteeEmail: trustee.email,
+        approvalType: trustee.approval_type,
+        status: trustee.status,
+        owner: {
+          id: trustee.user_id,
+          name: ownerData?.name || ownerData?.email || "User",
+          email: ownerData?.email || "",
+        },
+        nominees,
+      },
+    }
+  } catch (error: any) {
+    console.error("Error in getTrusteeHubDataByEmail:", error)
     return { success: false, error: "An unexpected error occurred" }
   }
 }
@@ -787,37 +714,31 @@ export async function rejectTrusteeInvitation(token: string) {
 // Get trustee invitation details by token
 export async function getTrusteeInvitationByToken(token: string) {
   try {
-    const adminClient = createAdminClient()
+    const pb = await getAuthenticatedPocketBase()
 
-    // Find trustee by token
-    const { data: trustee, error: trusteeError } = await adminClient
-      .from("trustees")
-      .select(`
-        id,
-        name,
-        email,
-        relationship,
-        phone,
-        status,
-        invitation_sent_at,
-        user_id,
-        users:user_id(name, email)
-      `)
-      .eq("invitation_token", token)
-      .single()
+    const trustees = await pb
+      .collection("trustees")
+      .getFullList({ filter: `invitation_token = "${token}"` })
 
-    if (trusteeError || !trustee) {
-      console.error("Error finding trustee invitation:", trusteeError)
+    if (trustees.length === 0) {
       return { success: false, error: "Invalid or expired invitation token" }
     }
 
-    // Check if invitation is still pending
+    const trustee = trustees[0]
+
     if (trustee.status !== "pending") {
       return {
         success: false,
         error: `This invitation has already been ${trustee.status}`,
-        status: trustee.status
+        status: trustee.status,
       }
+    }
+
+    let inviterData: any = null
+    try {
+      inviterData = await pb.collection("users").getOne(trustee.user_id)
+    } catch {
+      // Continue without inviter data
     }
 
     return {
@@ -829,16 +750,18 @@ export async function getTrusteeInvitationByToken(token: string) {
           email: trustee.email,
           relationship: trustee.relationship,
           phone: trustee.phone,
+          approval_type: trustee.approval_type,
           status: trustee.status,
-          invitation_sent_at: trustee.invitation_sent_at
+          invitation_sent_at: trustee.invitation_sent_at,
         },
         inviter: {
-          name: trustee.name || "",
-          email: trustee.email || ""
-        }
-      }
+          name: inviterData?.name || inviterData?.email || "Legacy Keeper User",
+          email: inviterData?.email || "",
+          profilePhotoUrl: inviterData?.profile_photo_url || null,
+        },
+      },
     }
-  } catch (error) {
+  } catch (error: any) {
     console.error("Error in getTrusteeInvitationByToken:", error)
     return { success: false, error: "An unexpected error occurred" }
   }
@@ -847,97 +770,65 @@ export async function getTrusteeInvitationByToken(token: string) {
 // Accept trustee invitation using session (current user's email)
 export async function acceptTrusteeInvitationFromSession() {
   try {
-    console.log("Accepting trustee invitation from session")
-    const supabase = createServerClient()
-    const adminClient = createAdminClient()
+    const pb = await getAuthenticatedPocketBase()
+    const user = await getUserFromCookie()
+    if (!user) return { success: false, error: "User not authenticated" }
 
-    // Get current user
-    const { data: { user }, error: authError } = await supabase.auth.getUser()
-    if (authError || !user) {
-      return { success: false, error: "User not authenticated" }
-    }
+    const trustees = await pb
+      .collection("trustees")
+      .getFullList({ filter: `email = "${user.email}"` })
 
-    // Find trustee by user's email
-    const { data: trustee, error: trusteeError } = await adminClient
-      .from("trustees")
-      .select("*")
-      .eq("email", user.email)
-      .single()
-
-    if (trusteeError || !trustee) {
-      console.error("Error finding trustee:", trusteeError)
+    if (trustees.length === 0) {
       return { success: false, error: "Trustee invitation not found for your email" }
     }
 
-    // Check if already responded
+    const trustee = trustees[0]
+
     if (trustee.status && trustee.status !== "pending") {
       return { success: false, error: `Invitation already ${trustee.status}` }
     }
 
     const now = new Date().toISOString()
 
-    // Update trustee status
-    const { data: updatedTrustee, error: updateError } = await adminClient
-      .from("trustees")
-      .update({
-        status: "accepted",
-        invitation_responded_at: now,
-        updated_at: now
-      })
-      .eq("id", trustee.id)
-      .select()
-      .single()
-
-    if (updateError) {
-      console.error("Error updating trustee status:", updateError)
-      return { success: false, error: "Failed to accept invitation" }
-    }
-
-    // Get trustee role ID
-    const { data: trusteeRole, error: roleError } = await adminClient
-      .from("roles")
-      .select("id")
-      .eq("name", "trustee")
-      .single()
-
-    if (roleError || !trusteeRole) {
-      console.error("Trustee role not found:", roleError)
-      return { success: false, error: "Trustee role not found in system" }
-    }
-
-    // Add trustee role to user_roles table
-    const { error: roleAssignError } = await adminClient
-      .from("user_roles")
-      .insert({
-        user_id: user.id,
-        role_id: trusteeRole.id,
-        related_user_id: trustee.user_id, // The person who invited them
-        created_at: now
-      })
-
-    if (roleAssignError) {
-      console.error("Error assigning trustee role:", roleAssignError)
-      // Don't fail the acceptance if role assignment fails, but log it
-      console.warn("Trustee invitation accepted but role assignment failed")
-    }
-
-    // Send notification to inviter
-    await adminClient.from("notifications").insert({
-      user_id: trustee.user_id,
-      title: "Trustee Invitation Accepted",
-      message: `${trustee.name} (${trustee.email}) has accepted your trustee invitation.`,
-      type: "invitation_received",
-      data: {
-        trusteeId: trustee.id,
-        trusteeName: trustee.name,
-        trusteeEmail: trustee.email,
-        action: "accepted"
-      }
+    const updatedTrustee = await pb.collection("trustees").update(trustee.id, {
+      status: "accepted",
+      invitation_responded_at: now,
     })
 
-    console.log("Trustee invitation accepted successfully:", updatedTrustee)
+    // Assign trustee role
+    try {
+      const roles = await pb.collection("roles").getFullList({ filter: `name = "trustee"` })
+      if (roles.length > 0) {
+        await pb.collection("user_roles").create({
+          user_id: user.id,
+          role_id: roles[0].id,
+          related_user_id: trustee.user_id,
+        })
+      }
+    } catch (e: any) {
+      console.warn("Trustee invitation accepted but role assignment failed:", e.message)
+    }
+
+    // Notify inviter
+    try {
+      await pb.collection("notifications").create({
+        user_id: trustee.user_id,
+        title: "Trustee Invitation Accepted",
+        message: `${trustee.name} (${trustee.email}) has accepted your trustee invitation.`,
+        type: "invitation_received",
+        data: {
+          trusteeId: trustee.id,
+          trusteeName: trustee.name,
+          trusteeEmail: trustee.email,
+          action: "accepted",
+        },
+      })
+    } catch {
+      // Non-fatal
+    }
+
     return { success: true, data: updatedTrustee }
-  } catch (error) {
+  } catch (error: any) {
     console.error("Error in acceptTrusteeInvitationFromSession:", error)
     return { success: false, error: "An unexpected error occurred" }
   }
@@ -946,70 +837,52 @@ export async function acceptTrusteeInvitationFromSession() {
 // Reject trustee invitation using session (current user's email)
 export async function rejectTrusteeInvitationFromSession() {
   try {
-    console.log("Rejecting trustee invitation from session")
-    const supabase = createServerClient()
-    const adminClient = createAdminClient()
+    const pb = await getAuthenticatedPocketBase()
+    const user = await getUserFromCookie()
+    if (!user) return { success: false, error: "User not authenticated" }
 
-    // Get current user
-    const { data: { user }, error: authError } = await supabase.auth.getUser()
-    if (authError || !user) {
-      return { success: false, error: "User not authenticated" }
-    }
+    const trustees = await pb
+      .collection("trustees")
+      .getFullList({ filter: `email = "${user.email}"` })
 
-    // Find trustee by user's email
-    const { data: trustee, error: trusteeError } = await adminClient
-      .from("trustees")
-      .select("*")
-      .eq("email", user.email)
-      .single()
-
-    if (trusteeError || !trustee) {
-      console.error("Error finding trustee:", trusteeError)
+    if (trustees.length === 0) {
       return { success: false, error: "Trustee invitation not found for your email" }
     }
 
-    // Check if already responded
+    const trustee = trustees[0]
+
     if (trustee.status && trustee.status !== "pending") {
       return { success: false, error: `Invitation already ${trustee.status}` }
     }
 
     const now = new Date().toISOString()
 
-    // Update trustee status
-    const { data: updatedTrustee, error: updateError } = await adminClient
-      .from("trustees")
-      .update({
-        status: "rejected",
-        approval_type: "rejected",
-        invitation_responded_at: now,
-        updated_at: now
-      })
-      .eq("id", trustee.id)
-      .select()
-      .single()
-
-    if (updateError) {
-      console.error("Error updating trustee status:", updateError)
-      return { success: false, error: "Failed to reject invitation" }
-    }
-
-    // Send notification to inviter
-    await adminClient.from("notifications").insert({
-      user_id: trustee.user_id,
-      title: "Trustee Invitation Rejected",
-      message: `${trustee.name} (${trustee.email}) has rejected your trustee invitation.`,
-      type: "invitation_received",
-      data: {
-        trusteeId: trustee.id,
-        trusteeName: trustee.name,
-        trusteeEmail: trustee.email,
-        action: "rejected"
-      }
+    const updatedTrustee = await pb.collection("trustees").update(trustee.id, {
+      status: "rejected",
+      approval_type: "rejected",
+      invitation_responded_at: now,
     })
 
-    console.log("Trustee invitation rejected successfully:", updatedTrustee)
+    // Notify inviter
+    try {
+      await pb.collection("notifications").create({
+        user_id: trustee.user_id,
+        title: "Trustee Invitation Rejected",
+        message: `${trustee.name} (${trustee.email}) has rejected your trustee invitation.`,
+        type: "invitation_received",
+        data: {
+          trusteeId: trustee.id,
+          trusteeName: trustee.name,
+          trusteeEmail: trustee.email,
+          action: "rejected",
+        },
+      })
+    } catch {
+      // Non-fatal
+    }
+
     return { success: true, data: updatedTrustee }
-  } catch (error) {
+  } catch (error: any) {
     console.error("Error in rejectTrusteeInvitationFromSession:", error)
     return { success: false, error: "An unexpected error occurred" }
   }

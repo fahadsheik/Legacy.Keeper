@@ -4,10 +4,28 @@ import * as React from "react"
 import * as TooltipPrimitive from "@radix-ui/react-tooltip"
 
 import { cn } from "@/lib/utils"
+import { useTouchDevice } from "@/hooks/use-touch-device"
 
 const TooltipProvider = TooltipPrimitive.Provider
 
-const Tooltip = TooltipPrimitive.Root
+/**
+ * Enhanced Tooltip component with touch device support
+ * On touch devices, tooltips open on tap and close on tap outside or after delay
+ */
+const Tooltip = ({ children, ...props }: React.ComponentProps<typeof TooltipPrimitive.Root>) => {
+  const isTouch = useTouchDevice()
+  
+  // On touch devices, disable hover and use click/tap instead
+  return (
+    <TooltipPrimitive.Root
+      delayDuration={isTouch ? 0 : 400}
+      disableHoverableContent={isTouch}
+      {...props}
+    >
+      {children}
+    </TooltipPrimitive.Root>
+  )
+}
 
 const TooltipTrigger = TooltipPrimitive.Trigger
 

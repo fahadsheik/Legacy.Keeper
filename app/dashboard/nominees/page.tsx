@@ -9,7 +9,7 @@ export const dynamic = "force-dynamic"
 async function NomineesData() {
   try {
     const nominees = await getNominees()
-    return <NomineesClient initialNominees={nominees} />
+    return <NomineesClient initialNominees={nominees as any} />
   } catch (error) {
     console.error("Error in NomineesPage:", error)
     return (

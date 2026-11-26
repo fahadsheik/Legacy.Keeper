@@ -1,42 +1,32 @@
-import { createClient } from "@/lib/supabase/client"
-import type { Tables } from "@/lib/supabase/database.types"
+import { getPocketBase } from "@/lib/pocketbase/client"
+import { getUser } from "@/lib/pocketbase/auth"
+import type { Tables } from "@/lib/pocketbase/types"
 
 export async function getUserProfile(): Promise<Tables<"users"> | null> {
-  const supabase = createClient()
-
-  // Get the current user
-  const {
-    data: { user },
-  } = await supabase.auth.getUser()
-
+  const user = getUser()
   if (!user) return null
 
-  // Get the user profile
-  const { data, error } = await supabase.from("users").select("*").eq("id", user.id).single()
-
-  if (error || !data) return null
-
-  return data
+  try {
+    const pb = getPocketBase()
+    const data = await pb.collection("users").getOne(user.id)
+    return data as unknown as Tables<"users">
+  } catch {
+    return null
+  }
 }
 
 export async function updateUserProfile(updates: Partial<Tables<"users">>): Promise<boolean> {
-  const supabase = createClient()
-
-  // Get the current user
-  const {
-    data: { user },
-  } = await supabase.auth.getUser()
-
+  const user = getUser()
   if (!user) return false
 
-  // Update the user profile
-  const { error } = await supabase
-    .from("users")
-    .update({
+  try {
+    const pb = getPocketBase()
+    await pb.collection("users").update(user.id, {
       ...updates,
       updated_at: new Date().toISOString(),
     })
-    .eq("id", user.id)
-
-  return !error
+    return true
+  } catch {
+    return false
+  }
 }

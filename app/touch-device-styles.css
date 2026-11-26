@@ -1,0 +1,54 @@
+/**
+ * Touch Device Styles
+ * Disables hover-only interactions on touch devices
+ * Ensures all interactive elements work properly with touch input
+ */
+
+/* Disable hover effects on touch devices using media query */
+@media (hover: none) and (pointer: coarse) {
+  /* Remove hover-only opacity changes that hide content */
+  .group:hover .group-hover\:opacity-100 {
+    opacity: 1 !important;
+  }
+
+  /* Ensure hover states don't interfere with touch */
+  *:hover {
+    /* Allow explicit hover styles but prevent hover-only interactions */
+  }
+  
+  /* Make sure all interactive elements are visible on touch devices */
+  button[class*="opacity-0"] {
+    opacity: 1 !important;
+  }
+}
+
+/* Ensure minimum touch target sizes */
+@media (hover: none) and (pointer: coarse) {
+  button,
+  a,
+  input[type="button"],
+  input[type="submit"],
+  input[type="reset"],
+  [role="button"] {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  
+  /* Ensure adequate spacing between touch targets */
+  button + button,
+  a + a,
+  button + a,
+  a + button {
+    margin-left: 8px;
+  }
+}
+
+/* Active/pressed states for touch feedback */
+@media (hover: none) and (pointer: coarse) {
+  button:active,
+  a:active,
+  [role="button"]:active {
+    transform: scale(0.98);
+    transition: transform 0.1s ease;
+  }
+}

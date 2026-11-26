@@ -1,288 +1,168 @@
 "use server"
 
-import { createServerClient } from "@/lib/supabase/server"
+import { getAuthenticatedPocketBase } from "@/lib/pocketbase/client"
+import { getUserFromCookie } from "@/lib/pocketbase/auth"
 import { revalidatePath } from "next/cache"
-import { v4 as uuidv4 } from "uuid"
-import { uploadFile } from "./upload"
+import { notifyNomineesAboutFinanceUpdate } from "./nominee-notifications"
 
-export async function getBusinessPlans(sessionUserId?: string, currentRole?: { name: string, relatedUser?: { email: string | null } | null }) {
-  const supabase = createServerClient()
+export async function getBusinessPlans(
+  sessionUserId?: string,
+  currentRole?: { name: string; relatedUser?: { email: string | null } | null }
+) {
+  try {
+    const pb = await getAuthenticatedPocketBase()
+    let userId = sessionUserId
 
-  let userId = sessionUserId
-
-  if (!userId) {
-    const { data: session, error: sessionError } = await supabase.auth.getSession()
-    if (sessionError || !session.session?.user) {
-      console.error("Error fetching session:", sessionError)
-      return { error: "Not authenticated", data: null }
+    if (!userId) {
+      const user = await getUserFromCookie()
+      if (!user) return { error: "Not authenticated", data: null }
+      userId = user.id
     }
-    userId = session.session.user.id
+
+    if (currentRole?.name === "nominee" && currentRole.relatedUser?.email) {
+      try {
+        const records = await pb
+          .collection("users")
+          .getFullList({ filter: `email = "${currentRole.relatedUser.email}"` })
+        if (records.length > 0) userId = records[0].id
+      } catch {
+        // keep original userId
+      }
+    }
+
+    const records = await pb
+      .collection("business_plans")
+      .getFullList({ filter: `user_id = "${userId}"`, sort: "-created" })
+    return { data: records, error: null }
+  } catch (e: any) {
+    console.error("Error fetching business plans:", e)
+    return { error: e.message ?? "Failed to fetch business plans", data: null }
   }
-
-  // If currentRole is nominee, get related user's id by email
-  if (currentRole?.name === "nominee" && currentRole.relatedUser?.email) {
-    const { data: user } = await supabase.from("users").select("id").eq("email", currentRole.relatedUser.email).single()
-    if (user?.id) userId = user.id
-  }
-
-  console.log("[BusinessPlans] Current session role:", currentRole);
-
-  const { data, error } = await supabase
-    .from("business_plans")
-    .select("*")
-    .eq("user_id", userId)
-    .order("created_at", { ascending: false })
-
-  if (error) {
-    console.error("Error fetching business plans:", error)
-    return { error: error.message, data: null }
-  }
-
-  return { data, error: null }
 }
 
 export async function addBusinessPlan(formData: FormData) {
   try {
-    const supabase = createServerClient()
+    const pb = await getAuthenticatedPocketBase()
+    const user = await getUserFromCookie()
+    if (!user) return { error: "Not authenticated", success: false }
 
-    const { data: session, error: sessionError } = await supabase.auth.getSession()
-    if (sessionError || !session.session?.user) {
-      console.error("Error fetching session:", sessionError)
-      return { error: "Not authenticated", success: false }
-    }
-
-    const userId = session.session.user.id
     const businessName = formData.get("businessName") as string
     const businessType = formData.get("businessType") as string
-    const ownershipPercentage = formData.get("ownershipPercentage") as string
     const investmentAmount = Number.parseFloat(formData.get("investmentAmount") as string)
-    const successionPlans = formData.get("successionPlans") as string
-    const file = formData.get("file") as File | null
 
     if (!businessName || !businessType || isNaN(investmentAmount)) {
       return { error: "Missing required fields", success: false }
     }
 
-    let attachmentUrl = null
-
-    if (file && file.size > 0) {
-      try {
-        // Generate a unique file path
-        const fileExt = file.name.split(".").pop() || "file"
-        const fileName = `${uuidv4()}.${fileExt}`
-        const filePath = `business_plans/${userId}/${fileName}`
-
-        // Convert file to ArrayBuffer for server upload
-        const arrayBuffer = await file.arrayBuffer()
-
-        // Use server action to upload file
-        const result = await uploadFile("user_documents", filePath, arrayBuffer, file.type)
-
-        if (!result.success || !result.url) {
-          throw new Error(result.error || "Failed to upload file")
-        }
-
-        attachmentUrl = result.url
-      } catch (error: any) {
-        console.error("Error processing file:", error)
-        return { error: `Error uploading file: ${error.message}`, success: false }
-      }
+    const pbFormData = new FormData()
+    pbFormData.append("user_id", user.id)
+    pbFormData.append("business_name", businessName)
+    pbFormData.append("business_type", businessType)
+    pbFormData.append("ownership_percentage", (formData.get("ownershipPercentage") as string) || "")
+    pbFormData.append("investment_amount", String(investmentAmount))
+    pbFormData.append("succession_plans", (formData.get("successionPlans") as string) || "")
+    pbFormData.append("nominee_access", (formData.get("nominee_access") as string) || "immediate")
+    if (formData.get("access_date")) {
+      pbFormData.append("access_date", formData.get("access_date") as string)
     }
 
-    const { error } = await supabase.from("business_plans").insert({
-      id: uuidv4(),
-      user_id: userId,
-      business_name: businessName,
-      business_type: businessType,
-      ownership_percentage: ownershipPercentage,
-      investment_amount: investmentAmount,
-      succession_plans: successionPlans,
-      attachment_url: attachmentUrl,
-      created_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
+    const file = formData.get("file") as File | null
+    if (file && file.size > 0) pbFormData.append("attachment_url", file)
+
+    const record = await pb.collection("business_plans").create(pbFormData)
+    
+    // Notify nominees with immediate access
+    await notifyNomineesAboutFinanceUpdate({
+      userId: user.id,
+      itemTitle: businessName,
+      itemType: "business plan",
+      action: "added",
+      category: "Financial Planning",
+      dashboardPath: "/dashboard/business-plans",
     })
-
-    if (error) {
-      console.error("Error adding business plan:", error)
-      return { error: error.message, success: false }
-    }
-
+    
     revalidatePath("/dashboard/business-plans")
-    return { success: true, error: null }
-  } catch (error) {
-    console.error("Error adding business plan:", error)
-    return { 
-      error: error instanceof Error ? error.message : "An unknown error occurred", 
-      success: false 
-    }
+    return { success: true, error: null, data: record }
+  } catch (e: any) {
+    console.error("Error adding business plan:", e)
+    return { error: e.message ?? "Failed to add business plan", success: false }
   }
 }
 
 export async function updateBusinessPlan(formData: FormData) {
   try {
-    const supabase = createServerClient()
+    const pb = await getAuthenticatedPocketBase()
+    const user = await getUserFromCookie()
+    if (!user) return { error: "Not authenticated", success: false }
 
-    const { data: session, error: sessionError } = await supabase.auth.getSession()
-    if (sessionError || !session.session?.user) {
-      console.error("Error fetching session:", sessionError)
-      return { error: "Not authenticated", success: false }
-    }
-
-    const userId = session.session.user.id
     const id = formData.get("id") as string
     const businessName = formData.get("businessName") as string
     const businessType = formData.get("businessType") as string
-    const ownershipPercentage = formData.get("ownershipPercentage") as string
     const investmentAmount = Number.parseFloat(formData.get("investmentAmount") as string)
-    const successionPlans = formData.get("successionPlans") as string
-    const file = formData.get("file") as File | null
 
     if (!id || !businessName || !businessType || isNaN(investmentAmount)) {
       return { error: "Missing required fields", success: false }
     }
 
-    // Verify ownership
-    const { data: existingPlan, error: fetchError } = await supabase
-      .from("business_plans")
-      .select("*")
-      .eq("id", id)
-      .eq("user_id", userId)
-      .single()
-
-    if (fetchError || !existingPlan) {
-      console.error("Error fetching business plan or not found:", fetchError)
-      return { error: "Business plan not found or you do not have permission", success: false }
+    const pbFormData = new FormData()
+    pbFormData.append("business_name", businessName)
+    pbFormData.append("business_type", businessType)
+    pbFormData.append("ownership_percentage", (formData.get("ownershipPercentage") as string) || "")
+    pbFormData.append("investment_amount", String(investmentAmount))
+    pbFormData.append("succession_plans", (formData.get("successionPlans") as string) || "")
+    pbFormData.append("nominee_access", (formData.get("nominee_access") as string) || "immediate")
+    if (formData.get("access_date")) {
+      pbFormData.append("access_date", formData.get("access_date") as string)
     }
 
-    let attachmentUrl = existingPlan.attachment_url
+    const file = formData.get("file") as File | null
+    if (file && file.size > 0) pbFormData.append("attachment_url", file)
 
-    if (file && file.size > 0) {
-      try {
-        // Generate a unique file path
-        const fileExt = file.name.split(".").pop() || "file"
-        const fileName = `${uuidv4()}.${fileExt}`
-        const filePath = `business_plans/${userId}/${fileName}`
-
-        // Convert file to ArrayBuffer for server upload
-        const arrayBuffer = await file.arrayBuffer()
-
-        // Use server action to upload file
-        const result = await uploadFile("user_documents", filePath, arrayBuffer, file.type)
-
-        if (!result.success || !result.url) {
-          throw new Error(result.error || "Failed to upload file")
-        }
-
-        attachmentUrl = result.url
-      } catch (error: any) {
-        console.error("Error processing file:", error)
-        return { error: `Error uploading file: ${error.message}`, success: false }
-      }
-    }
-
-    const { error } = await supabase
-      .from("business_plans")
-      .update({
-        business_name: businessName,
-        business_type: businessType,
-        ownership_percentage: ownershipPercentage,
-        investment_amount: investmentAmount,
-        succession_plans: successionPlans,
-        attachment_url: attachmentUrl,
-        updated_at: new Date().toISOString(),
-      })
-      .eq("id", id)
-      .eq("user_id", userId)
-
-    if (error) {
-      console.error("Error updating business plan:", error)
-      return { 
-        error: error instanceof Error ? error.message : "An unknown error occurred", 
-        success: false 
-      }
-    }
-
+    const record = await pb.collection("business_plans").update(id, pbFormData)
+    
+    // Notify nominees with immediate access
+    await notifyNomineesAboutFinanceUpdate({
+      userId: user.id,
+      itemTitle: businessName,
+      itemType: "business plan",
+      action: "updated",
+      category: "Financial Planning",
+      dashboardPath: "/dashboard/business-plans",
+    })
+    
     revalidatePath("/dashboard/business-plans")
-    return { success: true, error: null }
-  } catch (error) {
-    console.error("Error updating business plan:", error)
-    return { 
-      error: error instanceof Error ? error.message : "An unknown error occurred", 
-      success: false 
-    }
+    return { success: true, error: null, data: record }
+  } catch (e: any) {
+    console.error("Error updating business plan:", e)
+    return { error: e.message ?? "Failed to update business plan", success: false }
   }
 }
 
 export async function deleteBusinessPlan(id: string) {
-  const supabase = createServerClient()
+  try {
+    const pb = await getAuthenticatedPocketBase()
+    const user = await getUserFromCookie()
+    if (!user) return { error: "Not authenticated", success: false }
 
-  const { data: session, error: sessionError } = await supabase.auth.getSession()
-  if (sessionError || !session.session?.user) {
-    console.error("Error fetching session:", sessionError)
-    return { error: "Not authenticated", success: false }
+    await pb.collection("business_plans").delete(id)
+    revalidatePath("/dashboard/business-plans")
+    return { success: true, error: null }
+  } catch (e: any) {
+    console.error("Error deleting business plan:", e)
+    return { error: e.message ?? "Failed to delete business plan", success: false }
   }
-
-  const userId = session.session.user.id
-
-  // Verify ownership
-  const { data: existingPlan, error: fetchError } = await supabase
-    .from("business_plans")
-    .select("*")
-    .eq("id", id)
-    .eq("user_id", userId)
-    .single()
-
-  if (fetchError || !existingPlan) {
-    console.error("Error fetching business plan or not found:", fetchError)
-    return { error: "Business plan not found or you do not have permission", success: false }
-  }
-
-  // Delete the attachment if it exists
-  if (existingPlan.attachment_url) {
-    try {
-      const path = existingPlan.attachment_url.split("/").pop()
-      if (path) {
-        const { error: deleteFileError } = await supabase.storage.from("user_documents").remove([`${userId}/${path}`])
-
-        if (deleteFileError) {
-          console.error("Error deleting file:", deleteFileError)
-          // Continue with deletion even if file deletion fails
-        }
-      }
-    } catch (error) {
-      console.error("Error processing file deletion:", error)
-      // Continue with deletion even if file deletion fails
-    }
-  }
-
-  const { error } = await supabase.from("business_plans").delete().eq("id", id).eq("user_id", userId)
-
-  if (error) {
-    console.error("Error deleting business plan:", error)
-    return { error: error.message, success: false }
-  }
-
-  revalidatePath("/dashboard/business-plans")
-  return { success: true, error: null }
 }
 
 export async function getBusinessPlanById(id: string) {
-  const supabase = createServerClient()
+  try {
+    const pb = await getAuthenticatedPocketBase()
+    const user = await getUserFromCookie()
+    if (!user) return { error: "Not authenticated", data: null }
 
-  const { data: session, error: sessionError } = await supabase.auth.getSession()
-  if (sessionError || !session.session?.user) {
-    console.error("Error fetching session:", sessionError)
-    return { error: "Not authenticated", data: null }
+    const record = await pb.collection("business_plans").getOne(id)
+    return { data: record, error: null }
+  } catch (e: any) {
+    console.error("Error fetching business plan:", e)
+    return { error: e.message ?? "Record not found", data: null }
   }
-
-  const userId = session.session.user.id
-
-  const { data, error } = await supabase.from("business_plans").select("*").eq("id", id).eq("user_id", userId).single()
-
-  if (error) {
-    console.error("Error fetching business plan:", error)
-    return { error: error.message, data: null }
-  }
-
-  return { data, error: null }
 }

@@ -1,5 +1,5 @@
 import { cookies } from "next/headers"
-import { createServerClient } from "@/lib/supabase/server"
+import { getUserFromCookie } from "@/lib/pocketbase/auth"
 import { redirect } from "next/navigation"
 import { notFound } from "next/navigation"
 import { getFamilyMember, getFamilyDocuments } from "@/app/actions/family-vaults"
@@ -14,14 +14,9 @@ interface PageProps {
 
 export default async function Page({ params, searchParams }: PageProps) {
   const { id } = await params
-  await searchParams // We need to await this even if we don't use it
+  await searchParams
 
-  const cookieStore = await cookies()
-  const supabase = createServerClient()
-
-  const {
-    data: { user },
-  } = await supabase.auth.getUser()
+  const user = await getUserFromCookie()
   if (!user) {
     redirect("/login")
   }
@@ -41,7 +36,7 @@ export default async function Page({ params, searchParams }: PageProps) {
 
   return (
     <div className="container mx-auto p-4 md:p-6">
-      <FamilyMemberDetailClient member={member} documents={documents || []} />
+      <FamilyMemberDetailClient member={member as any} documents={(documents || []) as any} />
     </div>
   )
 }

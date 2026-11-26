@@ -1,13 +1,15 @@
 "use client"
 
 import { useState } from "react"
+import { useRouter } from "next/navigation"
 import { TrusteesHeader } from "./trustees-header"
 import { TrusteeCard } from "./trustee-card"
 import { EmptyState } from "./empty-state"
 import { AddTrusteeModal } from "./add-trustee-modal"
 import { EditTrusteeModal } from "./edit-trustee-modal"
-import { DeleteTrusteeModal } from "./delete-trustee-modal"
 import { useToast } from "@/components/ui/use-toast"
+import { useSuccessModal } from "@/components/providers/success-modal-provider"
+import { deleteTrustee } from "@/app/actions/trustees"
 
 interface Trustee {
   id: string
@@ -31,13 +33,14 @@ interface TrusteesClientProps {
 }
 
 export function TrusteesClient({ initialTrustees }: TrusteesClientProps) {
+  const router = useRouter()
   const [trustees, setTrustees] = useState<Trustee[]>(initialTrustees)
   const [isAddModalOpen, setIsAddModalOpen] = useState(false)
   const [isEditModalOpen, setIsEditModalOpen] = useState(false)
-  const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false)
   const [selectedTrustee, setSelectedTrustee] = useState<Trustee | null>(null)
   const [searchQuery, setSearchQuery] = useState("")
   const { toast } = useToast()
+  const { showSuccess, showDeleteConfirm } = useSuccessModal()
 
   const filteredTrustees = trustees.filter(
     (trustee) =>
@@ -48,26 +51,14 @@ export function TrusteesClient({ initialTrustees }: TrusteesClientProps) {
 
   const handleAddTrustee = (newTrustee: Trustee) => {
     setTrustees([newTrustee, ...trustees])
-    toast({
-      title: "Trustee added",
-      description: "The trustee has been added successfully.",
-    })
+    showSuccess("Trustee Added Successfully")
+    router.refresh()
   }
 
   const handleUpdateTrustee = (updatedTrustee: Trustee) => {
-    setTrustees(trustees.map((trustee) => (trustee.id === updatedTrustee.id ? updatedTrustee : trustee)))
-    toast({
-      title: "Trustee updated",
-      description: "The trustee has been updated successfully.",
-    })
-  }
-
-  const handleDeleteTrustee = (id: string) => {
-    setTrustees(trustees.filter((trustee) => trustee.id !== id))
-    toast({
-      title: "Trustee deleted",
-      description: "The trustee has been deleted successfully.",
-    })
+    setTrustees(trustees.map((t) => (t.id === updatedTrustee.id ? updatedTrustee : t)))
+    showSuccess("Trustee Updated Successfully")
+    router.refresh()
   }
 
   const openEditModal = (trustee: Trustee) => {
@@ -75,9 +66,22 @@ export function TrusteesClient({ initialTrustees }: TrusteesClientProps) {
     setIsEditModalOpen(true)
   }
 
-  const openDeleteModal = (trustee: Trustee) => {
-    setSelectedTrustee(trustee)
-    setIsDeleteModalOpen(true)
+  const openDeleteConfirm = (trustee: Trustee) => {
+    showDeleteConfirm(`Are you sure you want to Delete ${trustee.name}?`, async () => {
+      try {
+        const result = await deleteTrustee(trustee.id)
+        if (result.error) throw new Error(result.error)
+        setTrustees((prev) => prev.filter((t) => t.id !== trustee.id))
+        showSuccess("Trustee Deleted Successfully")
+        router.refresh()
+      } catch (error) {
+        toast({
+          title: "Error",
+          description: error instanceof Error ? error.message : "Failed to delete trustee.",
+          variant: "destructive",
+        })
+      }
+    })
   }
 
   return (
@@ -86,7 +90,7 @@ export function TrusteesClient({ initialTrustees }: TrusteesClientProps) {
         onAddTrustee={() => setIsAddModalOpen(true)}
         onSearch={setSearchQuery}
         searchQuery={searchQuery}
-        canAddTrustee={trustees.length === 0}
+        canAddTrustee={true}
       />
 
       {filteredTrustees.length === 0 ? (
@@ -98,7 +102,7 @@ export function TrusteesClient({ initialTrustees }: TrusteesClientProps) {
               key={trustee.id}
               trustee={trustee}
               onEdit={() => openEditModal(trustee)}
-              onDelete={() => openDeleteModal(trustee)}
+              onDelete={() => openDeleteConfirm(trustee)}
             />
           ))}
         </div>
@@ -115,19 +119,12 @@ export function TrusteesClient({ initialTrustees }: TrusteesClientProps) {
       {isEditModalOpen && selectedTrustee && (
         <EditTrusteeModal
           isOpen={isEditModalOpen}
-          onClose={() => setIsEditModalOpen(false)}
+          onClose={() => {
+            setIsEditModalOpen(false)
+            setSelectedTrustee(null)
+          }}
           trustee={selectedTrustee}
           onUpdateTrustee={handleUpdateTrustee}
-        />
-      )}
-
-      {isDeleteModalOpen && selectedTrustee && (
-        <DeleteTrusteeModal
-          isOpen={isDeleteModalOpen}
-          onClose={() => setIsDeleteModalOpen(false)}
-          trusteeId={selectedTrustee.id}
-          trusteeName={selectedTrustee.name}
-          onDeleteTrustee={handleDeleteTrustee}
         />
       )}
     </div>

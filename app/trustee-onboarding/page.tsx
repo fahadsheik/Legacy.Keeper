@@ -1,13 +1,13 @@
 "use client"
 
-// Mark this route as dynamic
-export const dynamic = 'force-dynamic'
+export const dynamic = "force-dynamic"
 
 import { useEffect, useState } from "react"
-import { useRouter } from "next/navigation"
+import { useRouter, useSearchParams } from "next/navigation"
 import { Button } from "@/components/ui/button"
-
+import { getTrusteeInvitationByToken, getTrusteeOnboardingDetailsFromSession } from "@/app/actions/trustees"
 import Image from "next/image"
+import { Shield } from "lucide-react"
 
 interface TrusteeDetails {
   id: string
@@ -15,163 +15,190 @@ interface TrusteeDetails {
   email: string
   relationship: string
   phone: string
+  approval_type?: string
   profilePhotoUrl?: string
   inviter: {
     name: string
     email: string
-    profilePhotoUrl?: string
+    profilePhotoUrl?: string | null
   }
 }
 
 export default function TrusteeOnboarding() {
   const router = useRouter()
+  const searchParams = useSearchParams()
+  const token = searchParams.get("token")
+
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
-  const [trusteeDetails, setTrusteeDetails] = useState<TrusteeDetails | null>(null)
+  const [details, setDetails] = useState<TrusteeDetails | null>(null)
 
   useEffect(() => {
-    const fetchTrusteeDetails = async () => {
+    async function load() {
       try {
         setLoading(true)
-        setError(null)
-
-        // Use session-based approach instead of email parameter
-        const response = await fetch('/api/trustee-onboarding/session')
-        const result = await response.json()
-
-        if (!result.success) {
-          setError(result.error || "Failed to fetch trustee details")
-          return
+        if (token) {
+          const result = await getTrusteeInvitationByToken(token)
+          if (result.success && result.data) {
+            setDetails({
+              id: result.data.trustee.id,
+              name: result.data.trustee.name,
+              email: result.data.trustee.email,
+              relationship: result.data.trustee.relationship,
+              phone: result.data.trustee.phone,
+              approval_type: result.data.trustee.approval_type,
+              inviter: result.data.inviter,
+            })
+          } else {
+            setError(result.error || "Invalid or expired invitation link.")
+          }
+        } else {
+          // Fallback: session-based
+          const result = await getTrusteeOnboardingDetailsFromSession()
+          if (result.success && result.data) {
+            setDetails(result.data as TrusteeDetails)
+          } else {
+            setError(result.error || "Failed to load trustee details.")
+          }
         }
-
-        setTrusteeDetails(result.data)
-      } catch (err) {
-        console.error("Error fetching trustee details:", err)
-        setError("An unexpected error occurred")
+      } catch {
+        setError("An unexpected error occurred.")
       } finally {
         setLoading(false)
       }
     }
-
-    fetchTrusteeDetails()
-  }, [])
+    load()
+  }, [token])
 
   const handleContinue = () => {
-    router.push("/trustee-onboarding/instructions?step=1")
+    const next = token
+      ? `/trustee-onboarding/instructions?token=${token}`
+      : "/trustee-onboarding/instructions"
+    router.push(next)
   }
 
-  // Loading state
   if (loading) {
     return (
       <div className="flex min-h-screen items-center justify-center">
-        <div className="text-center">
-          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-900 mx-auto mb-4"></div>
-          <p className="text-gray-600">Loading trustee details...</p>
-        </div>
+        <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-[#0a2642]" />
       </div>
     )
   }
 
-  // Error state
   if (error) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-gray-50 p-4">
-        <div className="text-center max-w-md mx-auto p-8 bg-white rounded-lg shadow-lg">
-          <div className="text-red-500 text-6xl mb-4">⚠️</div>
-          <h2 className="text-2xl font-bold text-gray-900 mb-2">Error</h2>
-          <p className="text-gray-600 mb-4">{error}</p>
-          {error.includes("User not authenticated") ? (
-            <div className="mb-4">
-              <p className="text-sm text-gray-500 mb-2">
-                Please log in to access the trustee onboarding page.
-              </p>
-              <Button onClick={() => router.push("/login")} className="bg-blue-900 hover:bg-blue-800 mr-2">
-                Go to Login
-              </Button>
-            </div>
-          ) : (
-            <Button onClick={() => window.location.reload()} className="bg-blue-900 hover:bg-blue-800">
-              Try Again
-            </Button>
-          )}
+        <div className="text-center max-w-md bg-white rounded-xl shadow-lg p-8">
+          <div className="text-5xl mb-4">⚠️</div>
+          <h2 className="text-xl font-bold text-gray-900 mb-2">Something went wrong</h2>
+          <p className="text-gray-500 text-sm">{error}</p>
         </div>
       </div>
     )
   }
 
-  // No trustee details found
-  if (!trusteeDetails) {
-    return (
-      <div className="flex min-h-screen items-center justify-center">
-        <div className="text-center max-w-md mx-auto p-8">
-          <div className="text-gray-400 text-6xl mb-4">👤</div>
-          <h2 className="text-2xl font-bold text-gray-900 mb-2">No Details Found</h2>
-          <p className="text-gray-600">Unable to load trustee information.</p>
-        </div>
-      </div>
-    )
-  }
+  if (!details) return null
+
+  const initials = details.inviter.name.charAt(0).toUpperCase()
 
   return (
     <div className="flex min-h-screen flex-col md:flex-row">
-      {/* Left side with handshake or globe */}
-      <div className="bg-blue-900 text-white p-8 flex flex-col justify-between md:w-2/5 min-h-[300px]">
-        <div className="mb-8">
-          <div className="flex items-center gap-2">
-            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" className="w-8 h-8">
-              <path d="M11.645 20.91l-.007-.003-.022-.012a15.247 15.247 0 01-.383-.218 25.18 25.18 0 01-4.244-3.17C4.688 15.36 2.25 12.174 2.25 8.25 2.25 5.322 4.714 3 7.688 3A5.5 5.5 0 0112 5.052 5.5 5.5 0 0116.313 3c2.973 0 5.437 2.322 5.437 5.25 0 3.925-2.438 7.111-4.739 9.256a25.175 25.175 0 01-4.244 3.17 15.247 15.247 0 01-.383.219l-.022.012-.007.004-.003.001a.752.752 0 01-.704 0l-.003-.001z" />
-            </svg>
-            <h1 className="text-2xl font-bold">Trustee Hub</h1>
-          </div>
+      {/* Left panel */}
+      <div
+        className="relative md:w-2/5 min-h-[260px] md:min-h-screen flex flex-col"
+        style={{
+          background: "linear-gradient(160deg, #0a2642 60%, #1a4a7a 100%)",
+        }}
+      >
+        {/* Logo */}
+        <div className="p-8 flex items-center gap-3 z-10">
+          <Shield className="w-7 h-7 text-white" />
+          <span className="text-white text-xl font-bold tracking-tight">Legacy Keeper</span>
         </div>
-        <div className="flex-grow flex items-center justify-center">
-          {/* Handshake image for first step, globe for second step */}
-          <Image
-            src="/placeholder.jpg" // TODO: Replace with handshake image if available
-            alt="Handshake"
-            width={400}
-            height={300}
-            className="object-cover w-full h-64 md:h-80 rounded-lg shadow-lg"
-          />
+
+        {/* Globe / world map decorative overlay */}
+        <div className="flex-1 flex items-center justify-center overflow-hidden relative">
+          {/* Decorative globe using CSS */}
+          <div className="absolute inset-0 flex items-center justify-center opacity-20">
+            <div
+              className="w-72 h-72 rounded-full border-2 border-blue-300"
+              style={{
+                background:
+                  "radial-gradient(circle at 35% 40%, rgba(100,160,255,0.3) 0%, transparent 60%)",
+                boxShadow: "inset 0 0 60px rgba(100,160,255,0.2)",
+              }}
+            />
+          </div>
+          {/* Grid lines for globe effect */}
+          <div className="absolute inset-0 flex items-center justify-center opacity-10">
+            {[...Array(6)].map((_, i) => (
+              <div
+                key={i}
+                className="absolute rounded-full border border-blue-200"
+                style={{
+                  width: `${(i + 1) * 80}px`,
+                  height: `${(i + 1) * 80}px`,
+                }}
+              />
+            ))}
+          </div>
+          {/* Silhouette figures placeholder */}
+          <div className="relative z-10 text-blue-200 opacity-30">
+            <svg viewBox="0 0 200 160" className="w-64 h-48" fill="currentColor">
+              <ellipse cx="100" cy="155" rx="90" ry="10" opacity="0.3" />
+              <circle cx="70" cy="60" r="18" />
+              <path d="M50 90 Q70 80 90 90 L95 140 H45 Z" />
+              <circle cx="130" cy="55" r="20" />
+              <path d="M108 88 Q130 76 152 88 L158 140 H102 Z" />
+            </svg>
+          </div>
         </div>
       </div>
 
-      {/* Right side with content */}
-      <div className="p-8 flex flex-col justify-center md:w-3/5 bg-white">
-        <div className="max-w-md mx-auto">
-          <h2 className="text-3xl font-bold mb-2">
-            Hello <span className="text-green-600">{trusteeDetails.name}</span>, Welcome to the Trustee Hub!
+      {/* Right panel */}
+      <div className="flex-1 bg-white flex items-center justify-center p-8 md:p-12">
+        <div className="w-full max-w-lg">
+          <h2 className="text-3xl font-bold text-gray-900 mb-2 leading-snug">
+            Hello{" "}
+            <span className="text-green-600">{details.name}</span>
+            {", "}
+            <span>Welcome to Legacy Keeper!</span>
           </h2>
 
-          <p className="text-gray-600 mb-8">
-            You have been nominated as a <span className="font-semibold">Trustee</span> by one of the users
+          <p className="text-gray-500 text-sm mb-6">
+            You have been nominated as a{" "}
+            <span className="font-semibold text-gray-800 underline underline-offset-2">Trustee</span>{" "}
+            by one of the users
           </p>
 
-          <div className="bg-gray-100 p-6 rounded-lg mb-8 flex flex-col items-center">
-            <div className="w-20 h-20 rounded-full overflow-hidden bg-gray-200 mb-2">
-              {trusteeDetails.inviter.profilePhotoUrl ? (
-                <Image
-                  src={trusteeDetails.inviter.profilePhotoUrl}
-                  alt={trusteeDetails.inviter.name}
-                  width={80}
-                  height={80}
-                  className="object-cover w-full h-full"
-                />
-              ) : (
-                <div className="w-full h-full flex items-center justify-center bg-blue-100 text-blue-800 text-xl font-bold">
-                  {trusteeDetails.inviter.name.charAt(0).toUpperCase()}
-                </div>
-              )}
-            </div>
-            <p className="font-medium text-center">{trusteeDetails.inviter.name}</p>
-            <p className="text-sm text-gray-500 text-center">{trusteeDetails.relationship}</p>
+          {/* Inviter card */}
+          <div className="flex items-center gap-3 bg-gray-100 rounded-lg px-4 py-3 mb-6 w-fit">
+            {details.inviter.profilePhotoUrl ? (
+              <Image
+                src={details.inviter.profilePhotoUrl}
+                alt={details.inviter.name}
+                width={40}
+                height={40}
+                className="rounded-full object-cover w-10 h-10"
+              />
+            ) : (
+              <div className="w-10 h-10 rounded-full bg-blue-200 text-blue-800 flex items-center justify-center font-bold text-sm flex-shrink-0">
+                {initials}
+              </div>
+            )}
+            <span className="font-medium text-gray-800 text-sm">{details.inviter.name}</span>
           </div>
 
-          <p className="text-gray-700 mb-8 text-center">
-            This nomination reflects the user's trust in you as a reliable and responsible individual. As a Trustee, your role is to assist in sharing critical information about the user with his/her designated nominees during emergencies, such as illness or death.
+          <p className="text-gray-600 text-sm leading-relaxed mb-8">
+            This nomination reflects the user's trust in you as a reliable and responsible individual.
+            As a Trustee, your role is to assist in sharing critical information about the user with
+            his/her designated nominees during emergencies, such as illness or death.
           </p>
 
-          <Button onClick={handleContinue} className="w-full bg-blue-900 hover:bg-blue-800">
+          <Button
+            onClick={handleContinue}
+            className="bg-[#0a2642] hover:bg-[#0a2642]/90 text-white px-10 py-2.5 rounded-md font-medium"
+          >
             Continue
           </Button>
         </div>

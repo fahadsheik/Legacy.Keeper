@@ -2,8 +2,7 @@
 
 import { useState, useCallback, useMemo } from "react"
 import { Button } from "@/components/ui/button"
-import { MoreHorizontal, FileText, Pencil, Trash2 } from "lucide-react"
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
+import { Trash2, Lock } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { format } from "date-fns"
 import { DetailsDebtLoanModal } from "./details-debt-loan-modal"
@@ -11,7 +10,8 @@ import { EditDebtLoanModal } from "./edit-debt-loan-modal"
 import { DeleteDebtLoanModal } from "./delete-debt-loan-modal"
 import { DebtsLoansFilter } from "./debts-loans-filter"
 import { useRole } from "@/components/dashboard/role-context"
-import type { DebtLoan } from "@/lib/supabase/database.types"
+import { ResponsiveTable, ColumnDef } from "@/components/ui/responsive-table"
+import type { DebtLoan } from "@/lib/pocketbase/types"
 
 interface DebtsLoansTableProps {
   data: DebtLoan[]
@@ -59,100 +59,158 @@ export function DebtsLoansTable({ data, type }: DebtsLoansTableProps) {
     setIsDeleteModalOpen(true)
   }
 
+  // Define columns for ResponsiveTable
+  const columns: ColumnDef<DebtLoan>[] = [
+    {
+      id: "person",
+      header: "Person",
+      essential: true,
+      cell: (item) => item.person,
+    },
+    {
+      id: "amount",
+      header: "Amount",
+      essential: true,
+      cell: (item) => `₹${Number(item.amount).toLocaleString("en-IN")}`,
+    },
+    {
+      id: "start_date",
+      header: "Start Date",
+      cell: (item) => format(new Date(item.start_date), "MMM d, yyyy"),
+    },
+    {
+      id: "status",
+      header: "Status",
+      essential: true,
+      cell: (item) => (
+        <Badge
+          variant="outline"
+          className={`${
+            item.status === "Active"
+              ? "border-green-500 bg-green-50 text-green-700"
+              : item.status === "Completed"
+                ? "border-blue-500 bg-blue-50 text-blue-700"
+                : "border-red-500 bg-red-50 text-red-700"
+          }`}
+        >
+          {item.status}
+        </Badge>
+      ),
+    },
+    {
+      id: "approval",
+      header: "Approval",
+      cell: (item) => (
+        <div className="flex items-center gap-1.5">
+          <Badge
+            variant="outline"
+            className={`${
+              item.approval_status === "approved"
+                ? "border-green-500 bg-green-50 text-green-700"
+                : item.approval_status === "rejected"
+                  ? "border-red-500 bg-red-50 text-red-700"
+                  : "border-yellow-500 bg-yellow-50 text-yellow-700"
+            }`}
+          >
+            {item.approval_status ?? "pending"}
+          </Badge>
+          {item.is_locked && (
+            <Lock className="h-3.5 w-3.5 text-gray-500" aria-label="Locked" />
+          )}
+        </div>
+      ),
+    },
+    {
+      id: "payment_mode",
+      header: "Payment Mode",
+      cell: (item) => item.payment_mode || "N/A",
+    },
+    {
+      id: "actions",
+      header: "Actions",
+      essential: true,
+      className: "text-right",
+      cell: (item) => (
+        <div className="flex items-center justify-end gap-2">
+          {item.is_locked ? (
+            <>
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-11 min-h-[44px] text-xs font-medium"
+                onClick={() => handleViewDetails(item)}
+              >
+                Update
+              </Button>
+              {currentRole?.name !== "nominee" && (
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="h-11 w-11 min-h-[44px] min-w-[44px] text-red-600 hover:text-red-700"
+                  onClick={() => handleDelete(item)}
+                >
+                  <Trash2 className="h-4 w-4" />
+                  <span className="sr-only">Delete</span>
+                </Button>
+              )}
+            </>
+          ) : (
+            <>
+              <Button
+                variant="ghost"
+                size="icon"
+                className="h-11 w-11 min-h-[44px] min-w-[44px]"
+                onClick={() => handleViewDetails(item)}
+              >
+                <span className="sr-only">View Details</span>
+                <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" /><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" /></svg>
+              </Button>
+              {currentRole?.name !== "nominee" && (
+                <>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="h-11 w-11 min-h-[44px] min-w-[44px]"
+                    onClick={() => handleEdit(item)}
+                  >
+                    <span className="sr-only">Edit</span>
+                    <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" /></svg>
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="h-11 w-11 min-h-[44px] min-w-[44px] text-red-600 hover:text-red-700"
+                    onClick={() => handleDelete(item)}
+                  >
+                    <Trash2 className="h-4 w-4" />
+                    <span className="sr-only">Delete</span>
+                  </Button>
+                </>
+              )}
+            </>
+          )}
+        </div>
+      ),
+    },
+  ];
+
   return (
     <div className="space-y-4">
       <DebtsLoansFilter originalData={data} onFilter={handleFilter} />
-      <div className="rounded-md border">
-        <div className="overflow-x-auto">
-          <table className="w-full">
-            <thead>
-              <tr className="border-b bg-muted/50">
-                <th className="px-4 py-3 text-left text-sm font-medium">Person</th>
-                <th className="px-4 py-3 text-left text-sm font-medium">Amount</th>
-                <th className="px-4 py-3 text-left text-sm font-medium">Start Date</th>
-                <th className="px-4 py-3 text-left text-sm font-medium">Status</th>
-                <th className="px-4 py-3 text-left text-sm font-medium">Payment Mode</th>
-                <th className="px-4 py-3 text-right text-sm font-medium">Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {paginatedData.length > 0 ? (
-                paginatedData.map((item) => (
-                  <tr key={item.id} className="border-b">
-                    <td className="px-4 py-3 text-sm">{item.person}</td>
-                    <td className="px-4 py-3 text-sm">
-                      {item.amount.toLocaleString("en-US", { style: "currency", currency: "USD" })}
-                    </td>
-                    <td className="px-4 py-3 text-sm">{format(new Date(item.start_date), "MMM d, yyyy")}</td>
-                    <td className="px-4 py-3 text-sm">
-                      <Badge
-                        variant="outline"
-                        className={`${
-                          item.status === "Active"
-                            ? "border-green-500 bg-green-50 text-green-700"
-                            : item.status === "Completed"
-                              ? "border-blue-500 bg-blue-50 text-blue-700"
-                              : "border-red-500 bg-red-50 text-red-700"
-                        }`}
-                      >
-                        {item.status}
-                      </Badge>
-                    </td>
-                    <td className="px-4 py-3 text-sm">{item.payment_mode || "N/A"}</td>
-                    <td className="px-4 py-3 text-right">
-                      <div className="flex items-center justify-end gap-2">
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          className="h-8 w-8"
-                          onClick={() => handleViewDetails(item)}
-                        >
-                          <FileText className="h-4 w-4" />
-                          <span className="sr-only">View Details</span>
-                        </Button>
-                        {currentRole?.name !== "nominee" && (
-                          <>
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              className="h-8 w-8"
-                              onClick={() => handleEdit(item)}
-                            >
-                              <Pencil className="h-4 w-4" />
-                              <span className="sr-only">Edit</span>
-                            </Button>
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              className="h-8 w-8 text-red-600 hover:text-red-700"
-                              onClick={() => handleDelete(item)}
-                            >
-                              <Trash2 className="h-4 w-4" />
-                              <span className="sr-only">Delete</span>
-                            </Button>
-                          </>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                ))
-              ) : (
-                <tr>
-                  <td colSpan={6} className="px-4 py-8 text-center text-sm text-muted-foreground">
-                    No records found
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
+      
+      <ResponsiveTable
+        data={paginatedData}
+        columns={columns}
+        keyExtractor={(item) => item.id}
+        enableExpand={true}
+      />
 
       {totalPages > 1 && (
-        <div className="flex justify-center gap-1">
+        <div className="flex flex-wrap justify-center gap-1">
           <Button
             variant="outline"
             size="sm"
+            className="min-h-[44px]"
             onClick={() => handlePageChange(currentPage - 1)}
             disabled={currentPage === 1}
           >
@@ -163,6 +221,7 @@ export function DebtsLoansTable({ data, type }: DebtsLoansTableProps) {
               key={page}
               variant={currentPage === page ? "default" : "outline"}
               size="sm"
+              className="min-h-[44px] min-w-[44px]"
               onClick={() => handlePageChange(page)}
             >
               {page}
@@ -171,6 +230,7 @@ export function DebtsLoansTable({ data, type }: DebtsLoansTableProps) {
           <Button
             variant="outline"
             size="sm"
+            className="min-h-[44px]"
             onClick={() => handlePageChange(currentPage + 1)}
             disabled={currentPage === totalPages}
           >
@@ -190,6 +250,7 @@ export function DebtsLoansTable({ data, type }: DebtsLoansTableProps) {
             isOpen={isEditModalOpen}
             onClose={() => setIsEditModalOpen(false)}
             debtLoan={selectedDebtLoan}
+            onSuccess={() => window.location.reload()}
           />
           <DeleteDebtLoanModal
             isOpen={isDeleteModalOpen}

@@ -4,9 +4,10 @@ import { useEffect, useState } from "react"
 import { Pencil, Check, X } from "lucide-react"
 import { FileUpload } from "@/components/file-upload"
 import { Button } from "@/components/ui/button"
-import { createClient } from "@/lib/supabase/client"
-import { createClientComponentClient } from "@supabase/auth-helpers-nextjs"
+import { getPocketBase, getAuthenticatedPocketBase } from "@/lib/pocketbase/client"
 import { useRouter } from "next/navigation"
+import { useSuccessModal } from "@/components/providers/success-modal-provider"
+import { ResponsiveContainer } from "@/components/layout/responsive-container"
 
 export const dynamic = 'force-dynamic'
 
@@ -23,14 +24,28 @@ export default function ProfilePage() {
   const [fieldValue, setFieldValue] = useState("")
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState("")
+  const { showSuccess } = useSuccessModal()
 
   useEffect(() => {
     const fetchUser = async () => {
-      const supabase = createClient()
-      const { data: { user } } = await supabase.auth.getUser()
-      if (!user) return
-      const { data } = await supabase.from("users").select("*").eq("id", user.id).single()
-      setUserData(data)
+      const pb = await getAuthenticatedPocketBase()
+      // Restore auth from cookie if singleton is empty
+      if (!pb.authStore.isValid) {
+        try {
+          const match = document.cookie.match(/(?:^|;\s*)pb_auth=([^;]*)/)
+          if (match) {
+            const parsed = JSON.parse(decodeURIComponent(match[1]))
+            if (parsed?.token && parsed?.record) {
+              pb.authStore.save(parsed.token, parsed.record)
+            }
+          }
+        } catch {}
+      }
+      if (!pb.authStore.isValid || !pb.authStore.model) return
+      try {
+        const data = await pb.collection("users").getOne(pb.authStore.model.id)
+        setUserData(data)
+      } catch {}
     }
     fetchUser()
   }, [])
@@ -50,21 +65,21 @@ export default function ProfilePage() {
   const handleSave = async (key: string) => {
     setLoading(true)
     setError("")
-    const supabase = createClient()
-    const { data: { user } } = await supabase.auth.getUser()
-    if (!user) {
+    const pb = await getAuthenticatedPocketBase()
+    if (!pb.authStore.isValid || !pb.authStore.model) {
       setError("Not authenticated")
       setLoading(false)
       return
     }
     const updates: any = { [key]: fieldValue, updated_at: new Date().toISOString() }
-    const { error } = await supabase.from("users").update(updates).eq("id", user.id)
-    if (error) {
-      setError("Failed to update. Please try again.")
-    } else {
+    try {
+      await pb.collection("users").update(pb.authStore.model.id, updates)
       setUserData((prev: any) => ({ ...prev, [key]: fieldValue }))
       setEditingField(null)
       setFieldValue("")
+      showSuccess("Changes Saved Successfully")
+    } catch {
+      setError("Failed to update. Please try again.")
     }
     setLoading(false)
   }
@@ -74,13 +89,14 @@ export default function ProfilePage() {
   }
 
   return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight">Your Profile</h1>
-        <p className="text-sm text-gray-500">Manage your account information</p>
-      </div>
+    <ResponsiveContainer maxWidth="md" padding="md">
+      <div className="space-y-6">
+        <div>
+          <h1 className="text-lg sm:text-2xl font-bold tracking-tight">Your Profile</h1>
+          <p className="text-sm text-gray-500">Manage your account information</p>
+        </div>
 
-      <div className="rounded-lg border bg-white p-6 max-w-xl mx-auto">
+        <div className="rounded-lg border bg-white p-4 sm:p-6">
         <div className="space-y-6">
           {/* Email (read-only) */}
           <div className="flex items-center justify-between border-b pb-4">
@@ -94,13 +110,13 @@ export default function ProfilePage() {
           {/* Editable fields */}
           {editableFields.map((field) => (
             <div key={field.key} className="flex items-center justify-between border-b pb-4">
-            <div>
+            <div className="flex-1">
                 <p className="text-sm font-medium text-gray-500">{field.label}</p>
                 {editingField === field.key ? (
                   <div className="flex items-center gap-2 mt-1">
                     {field.type === "select" ? (
                       <select
-                        className="border rounded px-2 py-1"
+                        className="border rounded px-3 py-2 min-h-[44px] flex-1"
                         value={fieldValue}
                         onChange={e => setFieldValue(e.target.value)}
                         disabled={loading}
@@ -113,17 +129,17 @@ export default function ProfilePage() {
                     ) : (
                       <input
                         type={field.type}
-                        className="border rounded px-2 py-1"
+                        className="border rounded px-3 py-2 min-h-[44px] flex-1"
                         value={fieldValue}
                         onChange={e => setFieldValue(e.target.value)}
                         disabled={loading}
                       />
                     )}
-                    <Button size="icon" variant="ghost" onClick={() => handleSave(field.key)} disabled={loading}>
-                      <Check className="h-4 w-4 text-green-600" />
+                    <Button size="icon" variant="ghost" onClick={() => handleSave(field.key)} disabled={loading} className="min-w-[44px] min-h-[44px]">
+                      <Check className="h-5 w-5 text-green-600" />
                     </Button>
-                    <Button size="icon" variant="ghost" onClick={handleCancel} disabled={loading}>
-                      <X className="h-4 w-4 text-red-600" />
+                    <Button size="icon" variant="ghost" onClick={handleCancel} disabled={loading} className="min-w-[44px] min-h-[44px]">
+                      <X className="h-5 w-5 text-red-600" />
                     </Button>
                   </div>
                 ) : (
@@ -135,11 +151,11 @@ export default function ProfilePage() {
             </div>
               {editingField !== field.key && (
                 <button
-                  className="inline-flex items-center gap-1 text-blue-600 hover:underline text-sm"
+                  className="inline-flex items-center gap-1 text-blue-600 hover:underline text-sm min-h-[44px] min-w-[44px] justify-center"
                   onClick={() => handleEdit(field.key)}
                   disabled={loading}
                 >
-                  <Pencil className="h-4 w-4" /> Edit
+                  <Pencil className="h-4 w-4" /> <span className="hidden sm:inline">Edit</span>
                 </button>
               )}
             </div>
@@ -147,7 +163,7 @@ export default function ProfilePage() {
 
           {/* Government ID */}
           <div className="pt-4">
-            <h2 className="text-lg font-medium">Government ID</h2>
+            <h2 className="text-base sm:text-lg font-medium">Government ID</h2>
             {userData.government_id_url ? (
               <div className="mt-2">
                 <p className="text-sm text-gray-500">Your government ID has been uploaded.</p>
@@ -160,29 +176,29 @@ export default function ProfilePage() {
             ) : (
               <div className="mt-2">
                 <p className="text-sm text-gray-500 mb-4">Please upload your government ID to complete your profile.</p>
-                <FileUpload 
-                  onUploadComplete={async (url) => {
-                    setLoading(true)
-                    setError("")
-                    const supabase = createClient()
-                    const { data: { user } } = await supabase.auth.getUser()
-                    if (!user) {
-                      setError("Not authenticated")
+                <div className="min-h-[44px]">
+                  <FileUpload 
+                    onUploadComplete={async (url) => {
+                      setLoading(true)
+                      setError("")
+                      const pb = await getAuthenticatedPocketBase()
+                      if (!pb.authStore.isValid || !pb.authStore.model) {
+                        setError("Not authenticated")
+                        setLoading(false)
+                        return
+                      }
+                      try {
+                        await pb.collection("users").update(pb.authStore.model.id, { government_id_url: url, updated_at: new Date().toISOString() })
+                        setUserData((prev: any) => ({ ...prev, government_id_url: url }))
+                      } catch {
+                        setError("Failed to update government ID. Please try again.")
+                      }
                       setLoading(false)
-                      return
-                    }
-                    const updates: any = { government_id_url: url, updated_at: new Date().toISOString() }
-                    const { error } = await supabase.from("users").update(updates).eq("id", user.id)
-                    if (error) {
-                      setError("Failed to update government ID. Please try again.")
-                    } else {
-                      setUserData((prev: any) => ({ ...prev, government_id_url: url }))
-                    }
-                    setLoading(false)
-                  }}
-                  accept=".pdf,.jpg,.jpeg,.png"
-                  bucket="user_documents"
-                />
+                    }}
+                    accept=".pdf,.jpg,.jpeg,.png"
+                    bucket="user_documents"
+                  />
+                </div>
                 {error && <p className="text-xs text-red-500 mt-1">{error}</p>}
               </div>
             )}
@@ -190,5 +206,6 @@ export default function ProfilePage() {
         </div>
       </div>
     </div>
+    </ResponsiveContainer>
   )
 }

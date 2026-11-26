@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server"
-import { createAdminClient } from "@/lib/supabase/admin"
+import { getPocketBase } from "@/lib/pocketbase/client"
 
 export async function GET(request: NextRequest) {
   try {
@@ -8,19 +8,24 @@ export async function GET(request: NextRequest) {
     if (!userEmail) {
       return NextResponse.json({ error: "Missing userEmail parameter" }, { status: 400 })
     }
-    const supabase = createAdminClient()
+    const pb = getPocketBase()
+
     // Find user by email
-    const { data: user, error: userError } = await supabase.from("users").select("id").eq("email", userEmail).single()
-    if (userError || !user) {
+    const users = await pb.collection("users").getFullList({
+      filter: `email = "${userEmail}"`,
+    })
+    if (!users.length) {
       return NextResponse.json({ error: "User not found" }, { status: 404 })
     }
+    const user = users[0]
+
     // Fetch nominees for this user
-    const { data: nominees, error: nomineesError } = await supabase.from("nominees").select("*").eq("user_id", user.id)
-    if (nomineesError) {
-      return NextResponse.json({ error: "Failed to fetch nominees" }, { status: 500 })
-    }
+    const nominees = await pb.collection("nominees").getFullList({
+      filter: `user_id = "${user.id}"`,
+    })
+
     return NextResponse.json({ nominees })
   } catch (error) {
     return NextResponse.json({ error: "Internal server error" }, { status: 500 })
   }
-} 
+}

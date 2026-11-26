@@ -4,14 +4,15 @@ import type React from "react"
 
 import { useRouter } from "next/navigation"
 import { useState } from "react"
+import Link from "next/link"
 import { Label } from "@/components/ui/label"
 import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Mail, Lock } from "lucide-react"
-import { createClient } from "@/lib/supabase/client"
 import { toast } from "@/components/ui/use-toast"
 import { Alert, AlertDescription } from "@/components/ui/alert"
+import { loginUser } from "@/app/actions/auth-actions"
 
 export function LoginForm() {
   const router = useRouter()
@@ -25,68 +26,38 @@ export function LoginForm() {
     setLoading(true)
     setError(null)
 
-    try {
-      const supabase = createClient()
-
-      // Use email/password authentication
-      const { data, error: signInError } = await supabase.auth.signInWithPassword({
-        email,
-        password,
-      })
-
-      if (signInError) {
-        // If the error is "Email not confirmed", try to confirm it automatically for testing
-        if (signInError.message.includes("Email not confirmed")) {
-          try {
-            // Create a server-side API call to confirm the email
-            const response = await fetch("/api/auth/confirm-email", {
-              method: "POST",
-              headers: {
-                "Content-Type": "application/json",
-              },
-              body: JSON.stringify({
-                email,
-              }),
-            })
-
-            if (response.ok) {
-              // Try signing in again
-              const { error: retryError } = await supabase.auth.signInWithPassword({
-                email,
-                password,
-              })
-
-              if (retryError) throw retryError
-
-              // Successful login after email confirmation
-              toast({
-                title: "Login successful",
-                description: "You have been logged in successfully.",
-              })
-
-              // Redirect to dashboard
-              router.push("/dashboard")
-              return
-            } else {
-              throw new Error("Failed to confirm email")
-            }
-          } catch (confirmError: any) {
-            throw new Error(`Email not confirmed: ${confirmError.message}`)
-          }
-        }
-
-        throw signInError
-      }
-
-      // Successful login
+    // Check if this is a staff email - redirect to admin login
+    const staffEmails = ['ops@legacykeeper.com', 'support@legacykeeper.com', 'admin@legacykeeper.com'];
+    if (staffEmails.includes(email.toLowerCase().trim())) {
       toast({
-        title: "Login successful",
-        description: "You have been logged in successfully.",
-      })
+        title: "Redirecting to staff login",
+        description: "Please use the staff login page for your account.",
+      });
+      router.push('/admin/login');
+      return;
+    }
 
-      // Redirect to dashboard
-      router.push("/dashboard")
+    try {
+      const result = await loginUser(email, password)
+      
+      if (result.success === false) {
+        setError(result.error)
+        toast({
+          title: "Login failed",
+          description: result.error,
+          variant: "destructive",
+        })
+      } else {
+        // Hard redirect so the browser sends the fresh pb_auth cookie on the next request
+        window.location.href = '/dashboard'
+      }
     } catch (error: any) {
+      // Check if it's a redirect error (Next.js throws this)
+      if (error.message?.includes('NEXT_REDIRECT')) {
+        // This is expected, the redirect is happening
+        return
+      }
+      
       setError(error.message || "An error occurred during login")
       toast({
         title: "Login failed",
@@ -104,10 +75,10 @@ export function LoginForm() {
   }
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 p-4 sm:p-6">
       <div className="text-center">
-        <h1 className="text-2xl font-semibold tracking-tight">Login</h1>
-        <p className="text-sm text-muted-foreground mt-1">Please enter your credentials to login</p>
+        <h1 className="text-xl sm:text-2xl font-semibold tracking-tight">Login</h1>
+        <p className="text-xs sm:text-sm text-muted-foreground mt-1">Please enter your credentials to login</p>
       </div>
 
       {error && (
@@ -125,7 +96,7 @@ export function LoginForm() {
               id="login-email"
               type="email"
               placeholder="Username123@gmail.com"
-              className="pl-10"
+              className="pl-10 h-11 w-full"
               required
               value={email}
               onChange={(e) => setEmail(e.target.value)}
@@ -141,7 +112,7 @@ export function LoginForm() {
               id="login-password"
               type="password"
               placeholder="••••••••"
-              className="pl-10"
+              className="pl-10 h-11 w-full"
               required
               value={password}
               onChange={(e) => setPassword(e.target.value)}
@@ -149,19 +120,19 @@ export function LoginForm() {
           </div>
         </div>
 
-        <div className="flex items-center justify-between">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between space-y-2 sm:space-y-0">
           <div className="flex items-center space-x-2">
-            <Checkbox id="remember" />
-            <Label htmlFor="remember" className="text-sm leading-none">
+            <Checkbox id="remember" className="h-5 w-5" />
+            <Label htmlFor="remember" className="text-sm leading-none cursor-pointer">
               Keep me signed in
             </Label>
           </div>
-          <button type="button" className="text-sm text-[#0a2642] hover:underline">
-            Forgot password?
+          <button type="button" className="text-sm text-[#0a2642] hover:underline text-left sm:text-right">
+            <Link href="/auth/forgot-password">Forgot password?</Link>
           </button>
         </div>
 
-        <Button type="submit" className="w-full bg-[#0a2642] hover:bg-[#0a2642]/90" disabled={loading}>
+        <Button type="submit" className="w-full h-11 bg-[#0a2642] hover:bg-[#0a2642]/90" disabled={loading}>
           {loading ? "Logging in..." : "Login"}
         </Button>
 
@@ -170,6 +141,13 @@ export function LoginForm() {
           <button type="button" onClick={handleRegisterClick} className="text-[#0a2642] font-medium hover:underline">
             Register
           </button>
+        </div>
+
+        <div className="text-center text-sm text-gray-500 pt-4 border-t">
+          Admin user?{" "}
+          <a href="/admin/login" className="text-[#0a2642] font-medium hover:underline">
+            Admin Login
+          </a>
         </div>
       </form>
     </div>

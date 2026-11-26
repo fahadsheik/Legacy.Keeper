@@ -13,7 +13,7 @@ import {
 } from "@/components/ui/dialog"
 import { deleteReminder } from "@/app/actions/reminders"
 import { useToast } from "@/components/ui/use-toast"
-import type { Reminder } from "@/lib/supabase/database.types"
+import type { Reminder } from "@/lib/pocketbase/types"
 
 interface DeleteReminderModalProps {
   reminder: Reminder

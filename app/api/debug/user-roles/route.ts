@@ -1,27 +1,20 @@
 import { NextResponse } from "next/server"
-import { createServerClient } from "@/lib/supabase/server"
-import { cookies } from "next/headers"
+import { getPocketBase } from "@/lib/pocketbase/client"
+import { getSession } from "@/lib/pocketbase/auth"
 
 export const dynamic = 'force-dynamic'
 
 export async function GET() {
   try {
-    const supabase = createServerClient()
-    const { data: session } = await supabase.auth.getSession()
-
-    if (!session.session?.user) {
+    const session = getSession()
+    if (!session) {
       return NextResponse.json({ error: "Not authenticated" }, { status: 401 })
     }
 
-    const { data: roles, error } = await supabase
-      .from("user_roles")
-      .select("*")
-      .eq("user_id", session.session.user.id)
-
-    if (error) {
-      console.error("Error fetching user roles:", error)
-      return NextResponse.json({ error: error.message }, { status: 500 })
-    }
+    const pb = getPocketBase()
+    const roles = await pb.collection("user_roles").getFullList({
+      filter: `user_id = "${session.user.id}"`,
+    })
 
     return NextResponse.json({ roles })
   } catch (error) {

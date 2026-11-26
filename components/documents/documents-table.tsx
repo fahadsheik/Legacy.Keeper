@@ -1,7 +1,7 @@
 "use client"
 
 import { Button } from "@/components/ui/button"
-import type { Document } from "@/lib/supabase/database.types"
+import type { Document } from "@/lib/pocketbase/types"
 import { Eye, Pencil, Trash2, Download } from "lucide-react"
 import { EmptyState } from "./empty-state"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"

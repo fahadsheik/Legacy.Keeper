@@ -1,5 +1,6 @@
 import { Users, UserCheck, UserCog } from "lucide-react"
 import Link from "next/link"
+import { ResponsiveGrid } from "@/components/layout/responsive-grid"
 
 interface SummaryCardsProps {
   summaryData: {
@@ -38,21 +39,25 @@ export function SummaryCards({ summaryData }: SummaryCardsProps) {
   ]
 
   return (
-    <div className="grid gap-4 md:grid-cols-3">
+    <ResponsiveGrid 
+      cols={{ mobile: 1, tablet: 2, desktop: 3 }} 
+      gap="md" 
+      className="stats-overview"
+    >
       {cards.map((card, i) => (
-        <div key={i} className="rounded-lg border bg-white p-6">
+        <div key={i} className="rounded-lg border bg-white p-4 sm:p-6">
           <div className="flex items-center justify-between">
             <div>
-              <p className="text-sm font-medium text-gray-500">{card.title}</p>
-              <h3 className="text-3xl font-bold">{card.count}</h3>
+              <p className="text-sm font-medium text-gray-700">{card.title}</p>
+              <div className="text-2xl sm:text-3xl font-bold" role="heading" aria-level="2">{card.count}</div>
             </div>
             <div className={`rounded-full p-3 ${card.color}`}>
-              <card.icon className={`h-6 w-6 ${card.iconColor}`} />
+              <card.icon className={`h-5 w-5 sm:h-6 sm:w-6 ${card.iconColor}`} />
             </div>
           </div>
           <Link
             href={card.href}
-            className="mt-4 inline-flex items-center text-sm font-medium text-blue-600 hover:underline"
+            className="mt-4 inline-flex items-center text-sm font-medium text-blue-600 hover:underline min-h-[44px]"
           >
             View Details
             <svg
@@ -67,6 +72,6 @@ export function SummaryCards({ summaryData }: SummaryCardsProps) {
           </Link>
         </div>
       ))}
-    </div>
+    </ResponsiveGrid>
   )
 }

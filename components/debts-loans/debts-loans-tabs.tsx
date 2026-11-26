@@ -6,7 +6,7 @@ import { DebtsLoansTable } from "./debts-loans-table"
 import { AddDebtLoanModal } from "./add-debt-loan-modal"
 import { Button } from "@/components/ui/button"
 import { Plus } from "lucide-react"
-import type { DebtLoan } from "@/lib/supabase/database.types"
+import type { DebtLoan } from "@/lib/pocketbase/types"
 
 interface DebtsLoansTabsProps {
   moneyGiven: DebtLoan[]
@@ -27,11 +27,15 @@ export function DebtsLoansTabs({ moneyGiven, moneyReceived }: DebtsLoansTabsProp
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
         <Tabs defaultValue="given" className="w-full" onValueChange={setActiveTab}>
           <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
-            <TabsList>
-              <TabsTrigger value="given">Money Given ({moneyGiven.length})</TabsTrigger>
-              <TabsTrigger value="received">Money Received ({moneyReceived.length})</TabsTrigger>
+            <TabsList className="w-full sm:w-auto grid grid-cols-2 sm:inline-flex">
+              <TabsTrigger value="given" className="min-h-[44px]">
+                Money Given ({moneyGiven.length})
+              </TabsTrigger>
+              <TabsTrigger value="received" className="min-h-[44px]">
+                Money Received ({moneyReceived.length})
+              </TabsTrigger>
             </TabsList>
-            <Button onClick={() => setIsAddModalOpen(true)}>
+            <Button onClick={() => setIsAddModalOpen(true)} className="min-h-[44px] w-full sm:w-auto">
               <Plus className="mr-2 h-4 w-4" />
               Add New Entry
             </Button>

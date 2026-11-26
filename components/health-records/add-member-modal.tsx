@@ -2,7 +2,7 @@
 
 import type React from "react"
 
-import { useState, useRef, useEffect } from "react"
+import { useState, useRef } from "react"
 import { useRouter } from "next/navigation"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
@@ -14,39 +14,15 @@ import { FileUpload } from "@/components/file-upload"
 import { createHealthRecord } from "@/app/actions/health-records"
 import { useToast } from "@/components/ui/use-toast"
 import { PlusCircle } from "lucide-react"
-import { ensureBucketExists } from "@/lib/supabase/ensure-bucket"
+import { getMaxDobFor18, isAtLeast18, today } from "@/lib/utils/age-validation"
 
 export function AddMemberModal() {
   const [open, setOpen] = useState(false)
   const [isSubmitting, setIsSubmitting] = useState(false)
-  const [attachmentUrl, setAttachmentUrl] = useState("")
-  const [bucketReady, setBucketReady] = useState(false)
+  const [attachmentFile, setAttachmentFile] = useState<File | null>(null)
   const formRef = useRef<HTMLFormElement>(null)
   const { toast } = useToast()
   const router = useRouter()
-
-  // Ensure bucket exists when modal opens
-  useEffect(() => {
-    if (open) {
-      const checkBucket = async () => {
-        try {
-          const exists = await ensureBucketExists("user_documents")
-          setBucketReady(exists)
-          if (!exists) {
-            toast({
-              title: "Storage Error",
-              description: "Could not initialize file storage. File uploads may not work.",
-              variant: "destructive",
-            })
-          }
-        } catch (error) {
-          console.error("Error checking bucket:", error)
-          setBucketReady(false)
-        }
-      }
-      checkBucket()
-    }
-  }, [open, toast])
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault()
@@ -54,20 +30,23 @@ export function AddMemberModal() {
 
     try {
       const formData = new FormData(e.currentTarget)
-      if (attachmentUrl) {
-        formData.append("attachmentUrl", attachmentUrl)
+      const dob = formData.get("dob") as string
+      if (dob && !isAtLeast18(dob)) {
+        toast({ title: "Invalid Date of Birth", description: "The person must be at least 18 years old.", variant: "destructive" })
+        setIsSubmitting(false)
+        return
+      }
+      if (attachmentFile) {
+        formData.append("attachmentFile", attachmentFile)
       }
 
       const result = await createHealthRecord(formData)
 
       if (result.success) {
-        toast({
-          title: "Success",
-          description: "Health record created successfully",
-        })
+        toast({ title: "Success", description: "Health record created successfully" })
         setOpen(false)
         formRef.current?.reset()
-        setAttachmentUrl("")
+        setAttachmentFile(null)
         router.refresh()
       } else {
         toast({
@@ -114,7 +93,7 @@ export function AddMemberModal() {
 
               <div className="space-y-2">
                 <Label htmlFor="dob">DOB</Label>
-                <Input id="dob" name="dob" type="date" />
+                <Input id="dob" name="dob" type="date" max={getMaxDobFor18()} min="1900-01-01" />
               </div>
             </div>
 
@@ -180,10 +159,7 @@ export function AddMemberModal() {
 
             <div className="space-y-2">
               <Label>Medical Records</Label>
-              <FileUpload bucket="health-records" onUploadComplete={handleFileUpload} accept=".pdf,.jpg,.jpeg,.png" />
-              {!bucketReady && (
-                <p className="text-xs text-red-500 mt-1">Storage not available. File uploads may not work.</p>
-              )}
+              <FileUpload onFileChange={setAttachmentFile} accept=".pdf,.jpg,.jpeg,.png" maxSize={10 * 1024 * 1024} />
             </div>
 
             <DialogFooter>

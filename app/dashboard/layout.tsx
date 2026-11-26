@@ -1,18 +1,18 @@
 "use client";
 
 import type React from "react";
-import { Suspense, useEffect } from "react";
-import { ensureBucketExists } from "@/lib/supabase/ensure-bucket";
+import { Suspense, useEffect, useRef, useState } from "react";
 import { TopBar } from "@/components/dashboard/top-bar";
 import { Sidebar } from "@/components/dashboard/sidebar";
 import { RoleProvider } from "@/components/dashboard/role-context";
 import { Skeleton } from "@/components/ui/skeleton";
-import { useRouter } from "next/navigation";
-import { createClientComponentClient } from "@supabase/auth-helpers-nextjs";
+import { SuccessModalProvider } from "@/components/providers/success-modal-provider";
+import { TrialGuard } from "@/components/dashboard/trial-guard";
+import { Menu, X } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { useOrientationHandler } from "@/hooks/use-orientation-handler";
+import { AccessibilityValidator } from "@/components/accessibility/accessibility-validator";
 
-export const dynamic = 'force-dynamic'
-
-// export const dynamic = 'force-dynamic'
 // Loading component for main content
 function MainContentSkeleton() {
   return (
@@ -36,43 +36,72 @@ export default function DashboardLayout({
 }: {
   children: React.ReactNode;
 }) {
-  useEffect(() => {
-    // Initialize storage and fix user profile if needed
-    const initializeUser = async () => {
-      try {
-        // Fix user profile if missing (for existing users)
-        await fetch("/api/auth/fix-profile", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-        });
+  const initialized = useRef(false);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
 
-        // Initialize storage
-        await ensureBucketExists("user_documents");
-      } catch (error) {
-        // Silently handle initialization errors
-        console.warn("User initialization warning:", error);
+  // Handle orientation changes with state preservation
+  useOrientationHandler({
+    preserveScrollPosition: true,
+    preserveFormState: true,
+    onOrientationChange: (orientation) => {
+      // Close sidebar on orientation change to prevent layout issues
+      if (sidebarOpen) {
+        setSidebarOpen(false);
       }
-    };
+    },
+  });
 
-    // Run in background without blocking UI
-    initializeUser();
+  useEffect(() => {
+    // Only run once per browser session using sessionStorage
+    const hasRun = sessionStorage.getItem('profile_fix_run');
+    if (hasRun || initialized.current) return;
+    
+    initialized.current = true;
+    sessionStorage.setItem('profile_fix_run', 'true');
+
+    // Run in background without blocking render
+    fetch("/api/auth/fix-profile", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+    }).catch(() => {});
   }, []);
 
   return (
     <RoleProvider>
+      <SuccessModalProvider>
+      <TrialGuard>
       <div className="flex min-h-screen flex-col">
-        <div className="fixed top-0 left-0 right-0 z-40">
-          <TopBar />
+        {/* Skip to main content link for keyboard navigation */}
+        <a href="#main-content" className="skip-to-main">
+          Skip to main content
+        </a>
+
+        {/* Accessibility validator (development only) */}
+        <AccessibilityValidator />
+
+        {/* Top Bar - Fixed on all screens */}
+        <div className="fixed top-0 left-0 right-0 z-40 bg-white border-b">
+          <TopBar onMobileMenuClick={() => setSidebarOpen(!sidebarOpen)} />
         </div>
+
         <div className="flex flex-1 pt-16">
-          <Sidebar />
-          <main className="flex-1 ml-64 overflow-y-auto bg-gray-50 p-6 h-[calc(100vh-4rem)]">
+          {/* Sidebar - Hidden on mobile, overlay on tablet, fixed on desktop */}
+          <Sidebar isOpen={sidebarOpen} onClose={() => setSidebarOpen(false)} />
+
+          {/* Main Content - Responsive padding */}
+          <main 
+            id="main-content" 
+            className="flex-1 md:ml-64 overflow-y-auto bg-gray-50 p-4 sm:p-6 h-[calc(100vh-4rem)]"
+            tabIndex={-1}
+          >
             <Suspense fallback={<MainContentSkeleton />}>
               {children}
             </Suspense>
           </main>
         </div>
       </div>
+      </TrialGuard>
+      </SuccessModalProvider>
     </RoleProvider>
   );
 }

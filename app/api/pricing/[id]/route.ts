@@ -1,39 +1,30 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createAdminClient } from "@/lib/supabase/admin";
+import { getPocketBase } from "@/lib/pocketbase/client";
 import type { SinglePricingResponse } from "@/types/pricing";
 
 // GET - Fetch single pricing plan by ID
 export async function GET(
   request: NextRequest,
-  { params }: { params: { id: string } },
+  { params }: { params: Promise<{ id: string }> },
 ): Promise<NextResponse<SinglePricingResponse | { error: string }>> {
   try {
-    const supabase = createAdminClient();
+    const { id } = await params;
+    const pb = getPocketBase();
 
-    const { data: pricing, error } = await supabase
-      .from("pricing_plan")
-      .select("*")
-      .eq("id", params.id)
-      .eq("is_active", true) // Only fetch active plans
-      .single();
-
-    if (error) {
+    let pricing: any;
+    try {
+      pricing = await pb.collection("pricing_plan").getOne(id, {
+        filter: 'is_active = true',
+      });
+    } catch (error: any) {
+      if (error?.status === 404) {
+        return NextResponse.json({ error: "Pricing plan not found" }, { status: 404 });
+      }
       console.error("Error fetching pricing:", error);
       return NextResponse.json({ error: error.message }, { status: 500 });
     }
 
-    if (!pricing) {
-      return NextResponse.json(
-        { error: "Pricing plan not found" },
-        { status: 404 },
-      );
-    }
-
-    // Ensure we return the correct format
-    const response: SinglePricingResponse = {
-      pricing,
-    };
-
+    const response: SinglePricingResponse = { pricing };
     return NextResponse.json(response);
   } catch (error) {
     console.error("Error in GET /api/pricing/[id]:", error);

@@ -1,7 +1,7 @@
 "use client"
 
 import { useState } from "react"
-import type { Reminder } from "@/lib/supabase/database.types"
+import type { Reminder } from "@/lib/pocketbase/types"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Eye, Trash2, Pencil, Download } from "lucide-react"

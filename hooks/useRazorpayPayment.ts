@@ -41,17 +41,27 @@ export function useRazorpayPayment({
     setError(null);
     try {
       await loadRazorpayScript();
+      
+      console.log('[PAYMENT] Creating order...');
       const response = await fetch("/registration/api", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ plan, price: Number(price), currency }),
       });
+      
       const data = await response.json();
+      console.log('[PAYMENT] Order response:', { success: data.success, orderId: data.orderId });
+      
       if (!data.success) {
-        setError("Failed to create order");
+        const errorMsg = data.details || data.error || "Failed to create order";
+        console.error('[PAYMENT] Order creation failed:', errorMsg);
+        setError(errorMsg);
         setLoading(false);
+        if (onError) onError(errorMsg);
         return;
       }
+      
+      console.log('[PAYMENT] Opening Razorpay checkout...');
       const options = {
         key: process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID!,
         amount: data.amount,
@@ -64,8 +74,16 @@ export function useRazorpayPayment({
           razorpay_payment_id: string;
           razorpay_signature: string;
         }) {
+          console.log('[PAYMENT] Payment successful, verifying...');
+          console.log('[PAYMENT] Payment response:', {
+            order_id: response.razorpay_order_id,
+            payment_id: response.razorpay_payment_id,
+            signature: response.razorpay_signature?.substring(0, 20) + '...',
+          });
+          
           setVerifying(true);
           setError(null);
+          
           fetch("/registration/api", {
             method: "PATCH",
             headers: { "Content-Type": "application/json" },
@@ -76,27 +94,30 @@ export function useRazorpayPayment({
               plan: plan,
             }),
           })
-            .then((res) => res.json())
+            .then((res) => {
+              console.log('[PAYMENT] Verification response status:', res.status);
+              return res.json();
+            })
             .then((verifyData) => {
+              console.log('[PAYMENT] Verification response:', verifyData);
               setVerifying(false);
               if (verifyData.success) {
+                console.log('[PAYMENT] Payment verified successfully!');
                 setShowThankYou(true);
                 if (onSuccess) onSuccess();
               } else {
-                setError(
-                  "Payment verification failed. Please contact support.",
-                );
-                if (onError)
-                  onError(
-                    "Payment verification failed. Please contact support.",
-                  );
+                const errorMsg = verifyData.error || "Payment verification failed. Please contact support.";
+                console.error('[PAYMENT] Verification failed:', verifyData);
+                setError(errorMsg);
+                if (onError) onError(errorMsg);
               }
             })
-            .catch(() => {
+            .catch((err) => {
+              console.error('[PAYMENT] Verification error:', err);
               setVerifying(false);
-              setError("Error verifying payment. Please try again.");
-              if (onError)
-                onError("Error verifying payment. Please try again.");
+              const errorMsg = "Error verifying payment. Please contact support with your payment ID.";
+              setError(errorMsg);
+              if (onError) onError(errorMsg);
             });
         },
         prefill: {
@@ -107,6 +128,7 @@ export function useRazorpayPayment({
         theme: { color: "#4F46E5" },
         modal: {
           ondismiss: function () {
+            console.log('[PAYMENT] Payment modal dismissed by user');
             setError(
               "Payment popup closed. If you didn't complete payment, please try again.",
             );
@@ -119,9 +141,11 @@ export function useRazorpayPayment({
       };
       const rzp = new (window as any).Razorpay(options);
       rzp.open();
-    } catch (err) {
-      setError("Something went wrong. Please try again.");
-      if (onError) onError("Something went wrong. Please try again.");
+    } catch (err: any) {
+      console.error('[PAYMENT] Error:', err);
+      const errorMsg = err?.message || "Something went wrong. Please try again.";
+      setError(errorMsg);
+      if (onError) onError(errorMsg);
     } finally {
       setLoading(false);
     }
